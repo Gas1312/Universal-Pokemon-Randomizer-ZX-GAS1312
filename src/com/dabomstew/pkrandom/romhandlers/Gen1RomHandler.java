@@ -2239,7 +2239,11 @@ public class Gen1RomHandler extends AbstractGBCRomHandler {
     public void randomizeIntroPokemon() {
         // First off, intro Pokemon
         // 160 add yellow intro random
-        int introPokemon = pokeNumToRBYTable[this.randomPokemon().number];
+        Pokemon chosen = getForcedIntroPokemon();
+        if (chosen == null || chosen.formeNumber > 0) {
+            chosen = this.randomPokemon();
+        }
+        int introPokemon = pokeNumToRBYTable[chosen.number];
         rom[romEntry.getValue("IntroPokemonOffset")] = (byte) introPokemon;
         rom[romEntry.getValue("IntroCryOffset")] = (byte) introPokemon;
 

@@ -4,6 +4,7 @@ package com.dabomstew.pkrandom;
 /*--  Version.java - contains information about the randomizer's versions   --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -28,8 +29,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class Version {
-    public static final int VERSION = 322; // Increment by 1 for new version. Updated for 4.6.1.
-    public static final String VERSION_STRING = "4.6.1";
+    public static final int VERSION = 323; // Increment by 1 for new version. Updated for 1.0.0 (GAS1312 Edition).
+    public static final String VERSION_STRING = "1.0.0";
 
     public static final Map<Integer,String> oldVersions = setupVersionsMap();
 
@@ -62,6 +63,7 @@ public class Version {
         map.put(319, "4.5.0");
         map.put(320, "4.5.1");
         map.put(321, "4.6.0");
+        map.put(322, "4.6.1");
 
         // Latest version - when version is updated, add the old version as an explicit put
         map.put(VERSION, VERSION_STRING);

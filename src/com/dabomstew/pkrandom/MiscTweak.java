@@ -5,6 +5,7 @@ package com.dabomstew.pkrandom;
 /*--                   to some or all games that the randomizer supports.   --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -32,8 +33,6 @@ import java.util.ResourceBundle;
 public class MiscTweak implements Comparable<MiscTweak> {
 
     public static final int NO_MISC_TWEAKS = 0;
-
-    private static final ResourceBundle bundle = ResourceBundle.getBundle("com/dabomstew/pkrandom/newgui/Bundle");
 
     public static List<MiscTweak> allTweaks = new ArrayList<>();
 
@@ -65,14 +64,12 @@ public class MiscTweak implements Comparable<MiscTweak> {
     /* @formatter:on */
 
     private final int value;
-    private final String tweakName;
-    private final String tooltipText;
+    private final String tweakID;
     private final int priority;
 
     private MiscTweak(int value, String tweakID, int priority) {
         this.value = value;
-        this.tweakName = bundle.getString("CodeTweaks." + tweakID + ".name"); // this feels really dumb
-        this.tooltipText = bundle.getString("CodeTweaks." + tweakID + ".toolTipText");
+        this.tweakID = tweakID;
         this.priority = priority;
         allTweaks.add(this);
     }
@@ -82,11 +79,11 @@ public class MiscTweak implements Comparable<MiscTweak> {
     }
 
     public String getTweakName() {
-        return tweakName;
+        return ResourceBundle.getBundle("com/dabomstew/pkrandom/newgui/Bundle").getString("CodeTweaks." + tweakID + ".name");
     }
 
     public String getTooltipText() {
-        return tooltipText;
+        return ResourceBundle.getBundle("com/dabomstew/pkrandom/newgui/Bundle").getString("CodeTweaks." + tweakID + ".toolTipText");
     }
 
     @Override

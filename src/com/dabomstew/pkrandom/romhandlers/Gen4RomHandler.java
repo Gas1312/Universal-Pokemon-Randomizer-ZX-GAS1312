@@ -4752,10 +4752,16 @@ public class Gen4RomHandler extends AbstractDSRomHandler {
     }
 
     @Override
+    public boolean supportsIntroPokemonSelection() {
+        return romEntry.romType != Gen4Constants.Type_HGSS;
+    }
+
+    @Override
     public void randomizeIntroPokemon() {
         try {
             if (romEntry.romType == Gen4Constants.Type_DP || romEntry.romType == Gen4Constants.Type_Plat) {
-                Pokemon introPokemon = randomPokemon();
+                Pokemon forced = getForcedIntroPokemon();
+                Pokemon introPokemon = (forced != null && forced.genderRatio != 0xFE) ? forced : randomPokemon();
                 while (introPokemon.genderRatio == 0xFE) {
                     // This is a female-only Pokemon. Gen 4 has an annoying quirk where female-only Pokemon *need*
                     // to pass a special parameter into the function that loads Pokemon sprites; the game will

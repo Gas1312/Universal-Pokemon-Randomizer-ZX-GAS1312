@@ -8,6 +8,7 @@ package com.dabomstew.pkrandom.romhandlers;
 /*--                            handler.                                    --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -30,6 +31,7 @@ package com.dabomstew.pkrandom.romhandlers;
 
 import java.io.PrintStream;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import com.dabomstew.pkrandom.*;
@@ -698,6 +700,115 @@ public abstract class AbstractRomHandler implements RomHandler {
         return newAbility;
     }
 
+    private boolean isWildLegendary(Pokemon pk) {
+        return pk != null && (pk.isLegendary() || ultraBeastList.contains(pk) || pk.isUltraBeast());
+    }
+
+    private boolean matchesWildStage(Pokemon candidate, Pokemon original, Settings.WildEvolutionStageMod stageMod) {
+        if (stageMod == Settings.WildEvolutionStageMod.FIRST_STAGE_ONLY) {
+            EvoStage st = getEvoStage(candidate);
+            return st == EvoStage.SINGLE_STAGE || st == EvoStage.BASE_EVOLVES;
+        }
+        if (stageMod == Settings.WildEvolutionStageMod.MATCH_ORIGINAL_STAGE) {
+            return getEvoStage(candidate) == getEvoStage(original);
+        }
+        return true;
+    }
+
+    private boolean matchesFoeStage(Pokemon candidate, Pokemon original, Settings.TrainerEvolutionStageMod stageMod) {
+        if (stageMod == Settings.TrainerEvolutionStageMod.KEEP_BASE_AND_SINGLE) {
+            EvoStage orig = getEvoStage(original);
+            if (orig == EvoStage.BASE_EVOLVES || orig == EvoStage.SINGLE_STAGE) {
+                return getEvoStage(candidate) == orig;
+            }
+            return true;
+        }
+        if (stageMod == Settings.TrainerEvolutionStageMod.MATCH_ALL_STAGES) {
+            return getEvoStage(candidate) == getEvoStage(original);
+        }
+        return true;
+    }
+
+    private List<Pokemon> filterPoolWithStageAndLeg(List<Pokemon> baseCandidates, Pokemon original,
+                                                    boolean keepLegSeparate, boolean filterStage,
+                                                    Predicate<Pokemon> stagePredicate) {
+        if (baseCandidates == null || baseCandidates.isEmpty()) {
+            return baseCandidates;
+        }
+        if (!keepLegSeparate && !filterStage) {
+            return baseCandidates;
+        }
+        boolean origLeg = isWildLegendary(original);
+        // Cascade fallback: strict (leg + stage) -> leg only -> stage only -> baseCandidates
+        for (int pass = 0; pass < 4; pass++) {
+            boolean useLeg = keepLegSeparate && (pass == 0 || pass == 1);
+            boolean useStage = filterStage && (pass == 0 || pass == 2);
+            if (!useLeg && !useStage) {
+                return baseCandidates;
+            }
+            List<Pokemon> filtered = new ArrayList<>();
+            for (Pokemon pk : baseCandidates) {
+                if (pk == null || pk.actuallyCosmetic) continue;
+                if (useLeg && isWildLegendary(pk) != origLeg) continue;
+                if (useStage && !stagePredicate.test(pk)) continue;
+                filtered.add(pk);
+            }
+            if (!filtered.isEmpty()) {
+                return filtered;
+            }
+        }
+        return baseCandidates;
+    }
+
+    private List<Pokemon> buildBaseWildPool(boolean allowAltFormes, boolean noLegendaries, List<Pokemon> banned, EncounterSet area) {
+        List<Pokemon> base;
+        if (allowAltFormes) {
+            base = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes) : new ArrayList<>(mainPokemonListInclFormes);
+            base.removeIf(o -> o == null || o.actuallyCosmetic);
+        } else {
+            base = noLegendaries ? new ArrayList<>(noLegendaryList) : new ArrayList<>(mainPokemonList);
+        }
+        base.removeAll(banned);
+        if (area != null && !area.bannedPokemon.isEmpty()) {
+            base.removeAll(area.bannedPokemon);
+        }
+        return base;
+    }
+
+    private List<Pokemon> filterWildCandidates(List<Pokemon> baseCandidates, Pokemon original, Settings settings) {
+        boolean keepLegSeparate = !settings.isBlockWildLegendaries() && settings.isWildKeepLegendariesSeparate();
+        Settings.WildEvolutionStageMod stageMod = settings.getWildEvolutionStageMod();
+        return filterPoolWithStageAndLeg(baseCandidates, original, keepLegSeparate,
+                stageMod != Settings.WildEvolutionStageMod.UNCHANGED,
+                pk -> matchesWildStage(pk, original, stageMod));
+    }
+
+    private List<Pokemon> filterFoeCandidates(List<Pokemon> baseCandidates, Pokemon original,
+                                              boolean keepLegSeparate, Settings.TrainerEvolutionStageMod stageMod) {
+        return filterPoolWithStageAndLeg(baseCandidates, original, keepLegSeparate,
+                stageMod != Settings.TrainerEvolutionStageMod.UNCHANGED,
+                pk -> matchesFoeStage(pk, original, stageMod));
+    }
+
+    private Pokemon pickRandomFilteredWild(List<Pokemon> baseCandidates, Pokemon original, Settings settings) {
+        List<Pokemon> candidates = filterWildCandidates(baseCandidates, original, settings);
+        return candidates.get(this.random.nextInt(candidates.size()));
+    }
+
+    private List<Pokemon> buildWildBannedList(Settings settings, boolean includePlayerBannedFormes) {
+        List<Pokemon> banned = this.bannedForWildEncounters();
+        if (includePlayerBannedFormes) {
+            banned.addAll(this.getBannedFormesForPlayerPokemon());
+        }
+        if (settings.getAbilitiesMod() != Settings.AbilitiesMod.RANDOMIZE) {
+            banned.addAll(getAbilityDependentFormes());
+        }
+        if (settings.isBanIrregularAltFormes()) {
+            banned.addAll(getIrregularFormes());
+        }
+        return banned;
+    }
+
     @Override
     public void randomEncounters(Settings settings) {
         boolean useTimeOfDay = settings.isUseTimeBasedEncounters();
@@ -708,8 +819,6 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean balanceShakingGrass = settings.isBalanceShakingGrass();
         int levelModifier = settings.isWildLevelsModified() ? settings.getWildLevelModifier() : 0;
         boolean allowAltFormes = settings.isAllowWildAltFormes();
-        boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
-        boolean abilitiesAreRandomized = settings.getAbilitiesMod() == Settings.AbilitiesMod.RANDOMIZE;
 
         List<EncounterSet> currentEncounters = this.getEncounters(useTimeOfDay);
 
@@ -723,87 +832,40 @@ public abstract class AbstractRomHandler implements RomHandler {
 
         checkPokemonRestrictions();
 
-        // New: randomize the order encounter sets are randomized in.
-        // Leads to less predictable results for various modifiers.
-        // Need to keep the original ordering around for saving though.
         List<EncounterSet> scrambledEncounters = new ArrayList<>(currentEncounters);
         Collections.shuffle(scrambledEncounters, this.random);
 
-        List<Pokemon> banned = this.bannedForWildEncounters();
-        banned.addAll(this.getBannedFormesForPlayerPokemon());
-        if (!abilitiesAreRandomized) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
-        // Assume EITHER catch em all OR type themed OR match strength for now
+        List<Pokemon> banned = buildWildBannedList(settings, true);
+
         if (catchEmAll) {
-            List<Pokemon> allPokes;
-            if (allowAltFormes) {
-                allPokes = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes) : new ArrayList<>(
-                        mainPokemonListInclFormes);
-                allPokes.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-            } else {
-                allPokes = noLegendaries ? new ArrayList<>(noLegendaryList) : new ArrayList<>(
-                        mainPokemonList);
-            }
-            allPokes.removeAll(banned);
+            List<Pokemon> allPokes = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
 
             for (EncounterSet area : scrambledEncounters) {
                 List<Pokemon> pickablePokemon = allPokes;
-                if (area.bannedPokemon.size() > 0) {
+                if (!area.bannedPokemon.isEmpty()) {
                     pickablePokemon = new ArrayList<>(allPokes);
                     pickablePokemon.removeAll(area.bannedPokemon);
                 }
                 for (Encounter enc : area.encounters) {
-                    // In Catch 'Em All mode, don't randomize encounters for Pokemon that are banned for
-                    // wild encounters. Otherwise, it may be impossible to obtain this Pokemon unless it
-                    // randomly appears as a static or unless it becomes a random evolution.
                     if (banned.contains(enc.pokemon)) {
                         continue;
                     }
-
-                    // Pick a random pokemon
-                    if (pickablePokemon.size() == 0) {
-                        // Only banned pokes are left, ignore them and pick
-                        // something else for now.
-                        List<Pokemon> tempPickable;
-                        if (allowAltFormes) {
-                            tempPickable = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes) : new ArrayList<>(
-                                    mainPokemonListInclFormes);
-                            tempPickable.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-                        } else {
-                            tempPickable = noLegendaries ? new ArrayList<>(noLegendaryList) : new ArrayList<>(
-                                    mainPokemonList);
-                        }
-                        tempPickable.removeAll(banned);
-                        tempPickable.removeAll(area.bannedPokemon);
-                        if (tempPickable.size() == 0) {
+                    if (pickablePokemon.isEmpty()) {
+                        List<Pokemon> tempPickable = buildBaseWildPool(allowAltFormes, noLegendaries, banned, area);
+                        if (tempPickable.isEmpty()) {
                             throw new RandomizationException("ERROR: Couldn't replace a wild Pokemon!");
                         }
-                        int picked = this.random.nextInt(tempPickable.size());
-                        enc.pokemon = tempPickable.get(picked);
+                        enc.pokemon = pickRandomFilteredWild(tempPickable, enc.pokemon, settings);
                         setFormeForEncounter(enc, enc.pokemon);
                     } else {
-                        // Picked this Pokemon, remove it
-                        int picked = this.random.nextInt(pickablePokemon.size());
-                        enc.pokemon = pickablePokemon.get(picked);
-                        pickablePokemon.remove(picked);
+                        enc.pokemon = pickRandomFilteredWild(pickablePokemon, enc.pokemon, settings);
+                        pickablePokemon.remove(enc.pokemon);
                         if (allPokes != pickablePokemon) {
                             allPokes.remove(enc.pokemon);
                         }
                         setFormeForEncounter(enc, enc.pokemon);
-                        if (allPokes.size() == 0) {
-                            // Start again
-                            if (allowAltFormes) {
-                                allPokes.addAll(noLegendaries ? noLegendaryListInclFormes : mainPokemonListInclFormes);
-                                allPokes.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-                            } else {
-                                allPokes.addAll(noLegendaries ? noLegendaryList : mainPokemonList);
-                            }
-                            allPokes.removeAll(banned);
+                        if (allPokes.isEmpty()) {
+                            allPokes.addAll(buildBaseWildPool(allowAltFormes, noLegendaries, banned, null));
                             if (pickablePokemon != allPokes) {
                                 pickablePokemon.addAll(allPokes);
                                 pickablePokemon.removeAll(area.bannedPokemon);
@@ -820,18 +882,18 @@ public abstract class AbstractRomHandler implements RomHandler {
                 while (possiblePokemon == null && iterLoops < 10000) {
                     Type areaTheme = randomType();
                     if (!cachedPokeLists.containsKey(areaTheme)) {
-                        List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries) :
-                                pokemonOfType(areaTheme, noLegendaries);
+                        List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries)
+                                : pokemonOfType(areaTheme, noLegendaries);
+                        pType.removeIf(pk -> pk == null || pk.actuallyCosmetic);
                         pType.removeAll(banned);
                         cachedPokeLists.put(areaTheme, pType);
                     }
                     possiblePokemon = cachedPokeLists.get(areaTheme);
-                    if (area.bannedPokemon.size() > 0) {
+                    if (!area.bannedPokemon.isEmpty()) {
                         possiblePokemon = new ArrayList<>(possiblePokemon);
                         possiblePokemon.removeAll(area.bannedPokemon);
                     }
-                    if (possiblePokemon.size() == 0) {
-                        // Can't use this type for this area
+                    if (possiblePokemon.isEmpty()) {
                         possiblePokemon = null;
                     }
                     iterLoops++;
@@ -840,59 +902,47 @@ public abstract class AbstractRomHandler implements RomHandler {
                     throw new RandomizationException("Could not randomize an area in a reasonable amount of attempts.");
                 }
                 for (Encounter enc : area.encounters) {
-                    // Pick a random themed pokemon
-                    enc.pokemon = possiblePokemon.get(this.random.nextInt(possiblePokemon.size()));
-                    while (enc.pokemon.actuallyCosmetic) {
-                        enc.pokemon = possiblePokemon.get(this.random.nextInt(possiblePokemon.size()));
+                    if (banned.contains(enc.pokemon)) {
+                        continue;
                     }
+                    enc.pokemon = pickRandomFilteredWild(possiblePokemon, enc.pokemon, settings);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
             }
         } else if (usePowerLevels) {
-            List<Pokemon> allowedPokes;
-            if (allowAltFormes) {
-                allowedPokes  = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes)
-                        : new ArrayList<>(mainPokemonListInclFormes);
-            } else {
-                allowedPokes = noLegendaries ? new ArrayList<>(noLegendaryList)
-                        : new ArrayList<>(mainPokemonList);
-            }
-            allowedPokes.removeAll(banned);
+            List<Pokemon> allowedPokes = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
             for (EncounterSet area : scrambledEncounters) {
                 List<Pokemon> localAllowed = allowedPokes;
-                if (area.bannedPokemon.size() > 0) {
+                if (!area.bannedPokemon.isEmpty()) {
                     localAllowed = new ArrayList<>(allowedPokes);
                     localAllowed.removeAll(area.bannedPokemon);
                 }
                 for (Encounter enc : area.encounters) {
-                    if (balanceShakingGrass) {
-                        if (area.displayName.contains("Shaking")) {
-                            enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, (enc.level + enc.maxLevel) / 2);
-                            while (enc.pokemon.actuallyCosmetic) {
-                                enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, (enc.level + enc.maxLevel) / 2);
-                            }
-                            setFormeForEncounter(enc, enc.pokemon);
-                        } else {
-                            enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                            while (enc.pokemon.actuallyCosmetic) {
-                                enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                            }
-                            setFormeForEncounter(enc, enc.pokemon);
-                        }
-                    } else {
-                        enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                        while (enc.pokemon.actuallyCosmetic) {
-                            enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                        }
-                        setFormeForEncounter(enc, enc.pokemon);
+                    if (banned.contains(enc.pokemon)) {
+                        continue;
                     }
+                    int balanceLvl = (balanceShakingGrass && area.displayName != null && area.displayName.contains("Shaking"))
+                            ? (enc.level + enc.maxLevel) / 2
+                            : 100;
+                    List<Pokemon> candidates = filterWildCandidates(localAllowed, enc.pokemon, settings);
+                    enc.pokemon = pickWildPowerLvlReplacement(candidates, enc.pokemon, false, null, balanceLvl);
+                    setFormeForEncounter(enc, enc.pokemon);
                 }
             }
         } else {
             // Entirely random
+            List<Pokemon> baseAllowed = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
             for (EncounterSet area : scrambledEncounters) {
+                List<Pokemon> localAllowed = baseAllowed;
+                if (!area.bannedPokemon.isEmpty()) {
+                    localAllowed = new ArrayList<>(baseAllowed);
+                    localAllowed.removeAll(area.bannedPokemon);
+                }
                 for (Encounter enc : area.encounters) {
-                    enc.pokemon = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
+                    if (banned.contains(enc.pokemon)) {
+                        continue;
+                    }
+                    enc.pokemon = pickRandomFilteredWild(localAllowed, enc.pokemon, settings);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
             }
@@ -925,6 +975,17 @@ public abstract class AbstractRomHandler implements RomHandler {
         }
     }
 
+    private Pokemon pickUniqueInArea(List<Pokemon> candidates, Collection<Pokemon> alreadyUsed) {
+        List<Pokemon> unused = new ArrayList<>();
+        for (Pokemon pk : candidates) {
+            if (!alreadyUsed.contains(pk)) {
+                unused.add(pk);
+            }
+        }
+        List<Pokemon> pool = !unused.isEmpty() ? unused : candidates;
+        return pool.get(this.random.nextInt(pool.size()));
+    }
+
     private void area1to1EncountersImpl(List<EncounterSet> currentEncounters, Settings settings) {
         boolean catchEmAll = settings.getWildPokemonRestrictionMod() == Settings.WildPokemonRestrictionMod.CATCH_EM_ALL;
         boolean typeThemed = settings.getWildPokemonRestrictionMod() == Settings.WildPokemonRestrictionMod.TYPE_THEME_AREAS;
@@ -932,84 +993,42 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean noLegendaries = settings.isBlockWildLegendaries();
         int levelModifier = settings.isWildLevelsModified() ? settings.getWildLevelModifier() : 0;
         boolean allowAltFormes = settings.isAllowWildAltFormes();
-        boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
-        boolean abilitiesAreRandomized = settings.getAbilitiesMod() == Settings.AbilitiesMod.RANDOMIZE;
 
         checkPokemonRestrictions();
-        List<Pokemon> banned = this.bannedForWildEncounters();
-        banned.addAll(this.getBannedFormesForPlayerPokemon());
-        if (!abilitiesAreRandomized) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
+        List<Pokemon> banned = buildWildBannedList(settings, true);
 
-        // New: randomize the order encounter sets are randomized in.
-        // Leads to less predictable results for various modifiers.
-        // Need to keep the original ordering around for saving though.
         List<EncounterSet> scrambledEncounters = new ArrayList<>(currentEncounters);
         Collections.shuffle(scrambledEncounters, this.random);
 
-        // Assume EITHER catch em all OR type themed for now
         if (catchEmAll) {
-            List<Pokemon> allPokes;
-            if (allowAltFormes) {
-                allPokes = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes) : new ArrayList<>(
-                        mainPokemonListInclFormes);
-                allPokes.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-            } else {
-                allPokes = noLegendaries ? new ArrayList<>(noLegendaryList) : new ArrayList<>(
-                        mainPokemonList);
-            }
-            allPokes.removeAll(banned);
+            List<Pokemon> allPokes = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
             for (EncounterSet area : scrambledEncounters) {
                 Set<Pokemon> inArea = pokemonInArea(area);
-                // Build area map using catch em all
                 Map<Pokemon, Pokemon> areaMap = new TreeMap<>();
                 List<Pokemon> pickablePokemon = allPokes;
-                if (area.bannedPokemon.size() > 0) {
+                if (!area.bannedPokemon.isEmpty()) {
                     pickablePokemon = new ArrayList<>(allPokes);
                     pickablePokemon.removeAll(area.bannedPokemon);
                 }
                 for (Pokemon areaPk : inArea) {
-                    if (pickablePokemon.size() == 0) {
-                        // No more pickable pokes left, take a random one
-                        List<Pokemon> tempPickable;
-                        if (allowAltFormes) {
-                            tempPickable = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes) : new ArrayList<>(
-                                    mainPokemonListInclFormes);
-                            tempPickable.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-                        } else {
-                            tempPickable = noLegendaries ? new ArrayList<>(noLegendaryList) : new ArrayList<>(
-                                    mainPokemonList);
-                        }
-                        tempPickable.removeAll(banned);
-                        tempPickable.removeAll(area.bannedPokemon);
-                        if (tempPickable.size() == 0) {
+                    if (banned.contains(areaPk)) {
+                        continue;
+                    }
+                    if (pickablePokemon.isEmpty()) {
+                        List<Pokemon> tempPickable = buildBaseWildPool(allowAltFormes, noLegendaries, banned, area);
+                        if (tempPickable.isEmpty()) {
                             throw new RandomizationException("ERROR: Couldn't replace a wild Pokemon!");
                         }
-                        int picked = this.random.nextInt(tempPickable.size());
-                        Pokemon pickedMN = tempPickable.get(picked);
-                        areaMap.put(areaPk, pickedMN);
+                        areaMap.put(areaPk, pickRandomFilteredWild(tempPickable, areaPk, settings));
                     } else {
-                        int picked = this.random.nextInt(allPokes.size());
-                        Pokemon pickedMN = allPokes.get(picked);
+                        Pokemon pickedMN = pickRandomFilteredWild(pickablePokemon, areaPk, settings);
                         areaMap.put(areaPk, pickedMN);
                         pickablePokemon.remove(pickedMN);
                         if (allPokes != pickablePokemon) {
                             allPokes.remove(pickedMN);
                         }
-                        if (allPokes.size() == 0) {
-                            // Start again
-                            if (allowAltFormes) {
-                                allPokes.addAll(noLegendaries ? noLegendaryListInclFormes : mainPokemonListInclFormes);
-                                allPokes.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-                            } else {
-                                allPokes.addAll(noLegendaries ? noLegendaryList : mainPokemonList);
-                            }
-                            allPokes.removeAll(banned);
+                        if (allPokes.isEmpty()) {
+                            allPokes.addAll(buildBaseWildPool(allowAltFormes, noLegendaries, banned, null));
                             if (pickablePokemon != allPokes) {
                                 pickablePokemon.addAll(allPokes);
                                 pickablePokemon.removeAll(area.bannedPokemon);
@@ -1018,13 +1037,9 @@ public abstract class AbstractRomHandler implements RomHandler {
                     }
                 }
                 for (Encounter enc : area.encounters) {
-                    // In Catch 'Em All mode, don't randomize encounters for Pokemon that are banned for
-                    // wild encounters. Otherwise, it may be impossible to obtain this Pokemon unless it
-                    // randomly appears as a static or unless it becomes a random evolution.
                     if (banned.contains(enc.pokemon)) {
                         continue;
                     }
-                    // Apply the map
                     enc.pokemon = areaMap.get(enc.pokemon);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
@@ -1032,24 +1047,23 @@ public abstract class AbstractRomHandler implements RomHandler {
         } else if (typeThemed) {
             Map<Type, List<Pokemon>> cachedPokeLists = new TreeMap<>();
             for (EncounterSet area : scrambledEncounters) {
-                // Poke-set
                 Set<Pokemon> inArea = pokemonInArea(area);
                 List<Pokemon> possiblePokemon = null;
                 int iterLoops = 0;
                 while (possiblePokemon == null && iterLoops < 10000) {
                     Type areaTheme = randomType();
                     if (!cachedPokeLists.containsKey(areaTheme)) {
-                        List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries) :
-                                pokemonOfType(areaTheme, noLegendaries);
+                        List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries)
+                                : pokemonOfType(areaTheme, noLegendaries);
+                        pType.removeIf(pk -> pk == null || pk.actuallyCosmetic);
                         pType.removeAll(banned);
                         cachedPokeLists.put(areaTheme, pType);
                     }
                     possiblePokemon = new ArrayList<>(cachedPokeLists.get(areaTheme));
-                    if (area.bannedPokemon.size() > 0) {
+                    if (!area.bannedPokemon.isEmpty()) {
                         possiblePokemon.removeAll(area.bannedPokemon);
                     }
                     if (possiblePokemon.size() < inArea.size()) {
-                        // Can't use this type for this area
                         possiblePokemon = null;
                     }
                     iterLoops++;
@@ -1058,75 +1072,65 @@ public abstract class AbstractRomHandler implements RomHandler {
                     throw new RandomizationException("Could not randomize an area in a reasonable amount of attempts.");
                 }
 
-                // Build area map using type theme.
                 Map<Pokemon, Pokemon> areaMap = new TreeMap<>();
                 for (Pokemon areaPk : inArea) {
-                    int picked = this.random.nextInt(possiblePokemon.size());
-                    Pokemon pickedMN = possiblePokemon.get(picked);
-                    while (pickedMN.actuallyCosmetic) {
-                        picked = this.random.nextInt(possiblePokemon.size());
-                        pickedMN = possiblePokemon.get(picked);
-                    }
+                    List<Pokemon> candidates = filterWildCandidates(possiblePokemon, areaPk, settings);
+                    Pokemon pickedMN = pickUniqueInArea(candidates, areaMap.values());
                     areaMap.put(areaPk, pickedMN);
-                    possiblePokemon.remove(picked);
+                    possiblePokemon.remove(pickedMN);
                 }
                 for (Encounter enc : area.encounters) {
-                    // Apply the map
+                    if (banned.contains(enc.pokemon)) {
+                        continue;
+                    }
                     enc.pokemon = areaMap.get(enc.pokemon);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
             }
         } else if (usePowerLevels) {
-            List<Pokemon> allowedPokes;
-            if (allowAltFormes) {
-                allowedPokes  = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes)
-                        : new ArrayList<>(mainPokemonListInclFormes);
-            } else {
-                allowedPokes = noLegendaries ? new ArrayList<>(noLegendaryList)
-                        : new ArrayList<>(mainPokemonList);
-            }
-            allowedPokes.removeAll(banned);
+            List<Pokemon> allowedPokes = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
             for (EncounterSet area : scrambledEncounters) {
-                // Poke-set
                 Set<Pokemon> inArea = pokemonInArea(area);
-                // Build area map using randoms
                 Map<Pokemon, Pokemon> areaMap = new TreeMap<>();
                 List<Pokemon> usedPks = new ArrayList<>();
                 List<Pokemon> localAllowed = allowedPokes;
-                if (area.bannedPokemon.size() > 0) {
+                if (!area.bannedPokemon.isEmpty()) {
                     localAllowed = new ArrayList<>(allowedPokes);
                     localAllowed.removeAll(area.bannedPokemon);
                 }
                 for (Pokemon areaPk : inArea) {
-                    Pokemon picked = pickWildPowerLvlReplacement(localAllowed, areaPk, false, usedPks, 100);
-                    while (picked.actuallyCosmetic) {
-                        picked = pickWildPowerLvlReplacement(localAllowed, areaPk, false, usedPks, 100);
-                    }
+                    List<Pokemon> candidates = filterWildCandidates(localAllowed, areaPk, settings);
+                    Pokemon picked = pickWildPowerLvlReplacement(candidates, areaPk, false, usedPks, 100);
                     areaMap.put(areaPk, picked);
                     usedPks.add(picked);
                 }
                 for (Encounter enc : area.encounters) {
-                    // Apply the map
+                    if (banned.contains(enc.pokemon)) {
+                        continue;
+                    }
                     enc.pokemon = areaMap.get(enc.pokemon);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
             }
         } else {
-            // Entirely random
+            List<Pokemon> baseAllowed = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
             for (EncounterSet area : scrambledEncounters) {
-                // Poke-set
                 Set<Pokemon> inArea = pokemonInArea(area);
-                // Build area map using randoms
+                List<Pokemon> localAllowed = baseAllowed;
+                if (!area.bannedPokemon.isEmpty()) {
+                    localAllowed = new ArrayList<>(baseAllowed);
+                    localAllowed.removeAll(area.bannedPokemon);
+                }
                 Map<Pokemon, Pokemon> areaMap = new TreeMap<>();
                 for (Pokemon areaPk : inArea) {
-                    Pokemon picked = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
-                    while (areaMap.containsValue(picked)) {
-                        picked = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
-                    }
+                    List<Pokemon> candidates = filterWildCandidates(localAllowed, areaPk, settings);
+                    Pokemon picked = pickUniqueInArea(candidates, areaMap.values());
                     areaMap.put(areaPk, picked);
                 }
                 for (Encounter enc : area.encounters) {
-                    // Apply the map
+                    if (banned.contains(enc.pokemon)) {
+                        continue;
+                    }
                     enc.pokemon = areaMap.get(enc.pokemon);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
@@ -1150,78 +1154,43 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean noLegendaries = settings.isBlockWildLegendaries();
         int levelModifier = settings.isWildLevelsModified() ? settings.getWildLevelModifier() : 0;
         boolean allowAltFormes = settings.isAllowWildAltFormes();
-        boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
-        boolean abilitiesAreRandomized = settings.getAbilitiesMod() == Settings.AbilitiesMod.RANDOMIZE;
 
         checkPokemonRestrictions();
-        // Build the full 1-to-1 map
         Map<Pokemon, Pokemon> translateMap = new TreeMap<>();
         List<Pokemon> remainingLeft = allPokemonInclFormesWithoutNull();
-        remainingLeft.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-        List<Pokemon> remainingRight;
-        if (allowAltFormes) {
-            remainingRight = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes)
-                    : new ArrayList<>(mainPokemonListInclFormes);
-            remainingRight.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-        } else {
-            remainingRight = noLegendaries ? new ArrayList<>(noLegendaryList)
-                    : new ArrayList<>(mainPokemonList);
-        }
-        List<Pokemon> banned = this.bannedForWildEncounters();
-        banned.addAll(this.getBannedFormesForPlayerPokemon());
-        if (!abilitiesAreRandomized) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
-        // Banned pokemon should be mapped to themselves
+        remainingLeft.removeIf(o -> o.actuallyCosmetic);
+        List<Pokemon> banned = buildWildBannedList(settings, true);
+        List<Pokemon> remainingRight = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
+
         for (Pokemon bannedPK : banned) {
             translateMap.put(bannedPK, bannedPK);
             remainingLeft.remove(bannedPK);
             remainingRight.remove(bannedPK);
         }
         while (!remainingLeft.isEmpty()) {
-            if (usePowerLevels) {
-                int pickedLeft = this.random.nextInt(remainingLeft.size());
-                Pokemon pickedLeftP = remainingLeft.remove(pickedLeft);
-                Pokemon pickedRightP;
-                if (remainingRight.size() == 1) {
-                    // pick this (it may or may not be the same poke)
-                    pickedRightP = remainingRight.get(0);
-                } else {
-                    // pick on power level with the current one blocked
-                    pickedRightP = pickWildPowerLvlReplacement(remainingRight, pickedLeftP, true, null, 100);
+            int pickedLeft = this.random.nextInt(remainingLeft.size());
+            Pokemon pickedLeftP = remainingLeft.remove(pickedLeft);
+            List<Pokemon> candidates = filterWildCandidates(remainingRight, pickedLeftP, settings);
+            if (candidates.size() > 1) {
+                List<Pokemon> noSelf = new ArrayList<>(candidates);
+                noSelf.removeIf(pk -> pk.number == pickedLeftP.number);
+                if (!noSelf.isEmpty()) {
+                    candidates = noSelf;
                 }
-                remainingRight.remove(pickedRightP);
-                translateMap.put(pickedLeftP, pickedRightP);
-            } else {
-                int pickedLeft = this.random.nextInt(remainingLeft.size());
-                int pickedRight = this.random.nextInt(remainingRight.size());
-                Pokemon pickedLeftP = remainingLeft.remove(pickedLeft);
-                Pokemon pickedRightP = remainingRight.get(pickedRight);
-                while (pickedLeftP.number == pickedRightP.number && remainingRight.size() != 1) {
-                    // Reroll for a different pokemon if at all possible
-                    pickedRight = this.random.nextInt(remainingRight.size());
-                    pickedRightP = remainingRight.get(pickedRight);
-                }
-                remainingRight.remove(pickedRight);
-                translateMap.put(pickedLeftP, pickedRightP);
             }
-            if (remainingRight.size() == 0) {
-                // restart
-                if (allowAltFormes) {
-                    remainingRight.addAll(noLegendaries ? noLegendaryListInclFormes : mainPokemonListInclFormes);
-                    remainingRight.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-                } else {
-                    remainingRight.addAll(noLegendaries ? noLegendaryList : mainPokemonList);
-                }
-                remainingRight.removeAll(banned);
+            Pokemon pickedRightP;
+            if (usePowerLevels) {
+                pickedRightP = pickWildPowerLvlReplacement(candidates, pickedLeftP, candidates.size() > 1, null, 100);
+            } else {
+                pickedRightP = candidates.get(this.random.nextInt(candidates.size()));
+            }
+            remainingRight.remove(pickedRightP);
+            translateMap.put(pickedLeftP, pickedRightP);
+            if (remainingRight.isEmpty()) {
+                remainingRight.addAll(buildBaseWildPool(allowAltFormes, noLegendaries, banned, null));
             }
         }
 
-        // Map remaining to themselves just in case
         List<Pokemon> allPokes = allPokemonInclFormesWithoutNull();
         for (Pokemon poke : allPokes) {
             if (!translateMap.containsKey(poke)) {
@@ -1233,29 +1202,18 @@ public abstract class AbstractRomHandler implements RomHandler {
 
         for (EncounterSet area : currentEncounters) {
             for (Encounter enc : area.encounters) {
-                // Apply the map
+                Pokemon origPk = enc.pokemon;
                 enc.pokemon = translateMap.get(enc.pokemon);
                 if (area.bannedPokemon.contains(enc.pokemon)) {
-                    // Ignore the map and put a random non-banned poke
-                    List<Pokemon> tempPickable;
-                    if (allowAltFormes) {
-                        tempPickable = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes)
-                                : new ArrayList<>(mainPokemonListInclFormes);
-                        tempPickable.removeIf(o -> ((Pokemon) o).actuallyCosmetic);
-                    } else {
-                        tempPickable = noLegendaries ? new ArrayList<>(noLegendaryList)
-                                : new ArrayList<>(mainPokemonList);
-                    }
-                    tempPickable.removeAll(banned);
-                    tempPickable.removeAll(area.bannedPokemon);
-                    if (tempPickable.size() == 0) {
+                    List<Pokemon> tempPickable = buildBaseWildPool(allowAltFormes, noLegendaries, banned, area);
+                    if (tempPickable.isEmpty()) {
                         throw new RandomizationException("ERROR: Couldn't replace a wild Pokemon!");
                     }
+                    List<Pokemon> candidates = filterWildCandidates(tempPickable, origPk, settings);
                     if (usePowerLevels) {
-                        enc.pokemon = pickWildPowerLvlReplacement(tempPickable, enc.pokemon, false, null, 100);
+                        enc.pokemon = pickWildPowerLvlReplacement(candidates, origPk, false, null, 100);
                     } else {
-                        int picked = this.random.nextInt(tempPickable.size());
-                        enc.pokemon = tempPickable.get(picked);
+                        enc.pokemon = candidates.get(this.random.nextInt(candidates.size()));
                     }
                 }
                 setFormeForEncounter(enc, enc.pokemon);
@@ -1271,7 +1229,6 @@ public abstract class AbstractRomHandler implements RomHandler {
         }
 
         setEncounters(useTimeOfDay, currentEncounters);
-
     }
 
     @Override
@@ -1297,32 +1254,26 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean usePowerLevels = settings.getWildPokemonRestrictionMod() == Settings.WildPokemonRestrictionMod.SIMILAR_STRENGTH;
         boolean noLegendaries = settings.isBlockWildLegendaries();
         boolean allowAltFormes = settings.isAllowWildAltFormes();
-        boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
-        boolean abilitiesAreRandomized = settings.getAbilitiesMod() == Settings.AbilitiesMod.RANDOMIZE;
 
-        List<Pokemon> banned = this.bannedForWildEncounters();
-        if (!abilitiesAreRandomized) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
+        List<Pokemon> banned = buildWildBannedList(settings, false);
+        List<Pokemon> baseAllowed = buildBaseWildPool(allowAltFormes, noLegendaries, banned, null);
         Map<Integer, List<EncounterSet>> zonesToEncounters = mapZonesToEncounters(collapsedEncounters);
         Map<Type, List<Pokemon>> cachedPokeLists = new TreeMap<>();
         for (List<EncounterSet> encountersInZone : zonesToEncounters.values()) {
             int currentAreaIndex = -1;
             List<EncounterSet> nonRockSmashAreas = new ArrayList<>();
             Map<Integer, List<Integer>> areasAndEncountersToRandomize = new TreeMap<>();
-            // Since Rock Smash Pokemon do not show up on DexNav, they can be fully randomized
             for (EncounterSet area : encountersInZone) {
                 if (area.displayName.contains("Rock Smash")) {
-                    // Assume EITHER catch em all OR type themed OR match strength for now
+                    List<Pokemon> localAllowed = baseAllowed;
+                    if (!area.bannedPokemon.isEmpty()) {
+                        localAllowed = new ArrayList<>(baseAllowed);
+                        localAllowed.removeAll(area.bannedPokemon);
+                    }
                     if (catchEmAll) {
                         for (Encounter enc : area.encounters) {
-                            boolean shouldRandomize = doesAnotherEncounterWithSamePokemonExistInArea(enc, area);
-                            if (shouldRandomize) {
-                                enc.pokemon = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
+                            if (doesAnotherEncounterWithSamePokemonExistInArea(enc, area)) {
+                                enc.pokemon = pickRandomFilteredWild(localAllowed, enc.pokemon, settings);
                                 setFormeForEncounter(enc, enc.pokemon);
                             }
                         }
@@ -1332,18 +1283,18 @@ public abstract class AbstractRomHandler implements RomHandler {
                         while (possiblePokemon == null && iterLoops < 10000) {
                             Type areaTheme = randomType();
                             if (!cachedPokeLists.containsKey(areaTheme)) {
-                                List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries) :
-                                        pokemonOfType(areaTheme, noLegendaries);
+                                List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries)
+                                        : pokemonOfType(areaTheme, noLegendaries);
+                                pType.removeIf(pk -> pk == null || pk.actuallyCosmetic);
                                 pType.removeAll(banned);
                                 cachedPokeLists.put(areaTheme, pType);
                             }
                             possiblePokemon = cachedPokeLists.get(areaTheme);
-                            if (area.bannedPokemon.size() > 0) {
+                            if (!area.bannedPokemon.isEmpty()) {
                                 possiblePokemon = new ArrayList<>(possiblePokemon);
                                 possiblePokemon.removeAll(area.bannedPokemon);
                             }
-                            if (possiblePokemon.size() == 0) {
-                                // Can't use this type for this area
+                            if (possiblePokemon.isEmpty()) {
                                 possiblePokemon = null;
                             }
                             iterLoops++;
@@ -1352,39 +1303,18 @@ public abstract class AbstractRomHandler implements RomHandler {
                             throw new RandomizationException("Could not randomize an area in a reasonable amount of attempts.");
                         }
                         for (Encounter enc : area.encounters) {
-                            // Pick a random themed pokemon
-                            enc.pokemon = possiblePokemon.get(this.random.nextInt(possiblePokemon.size()));
-                            while (enc.pokemon.actuallyCosmetic) {
-                                enc.pokemon = possiblePokemon.get(this.random.nextInt(possiblePokemon.size()));
-                            }
+                            enc.pokemon = pickRandomFilteredWild(possiblePokemon, enc.pokemon, settings);
                             setFormeForEncounter(enc, enc.pokemon);
                         }
                     } else if (usePowerLevels) {
-                        List<Pokemon> allowedPokes;
-                        if (allowAltFormes) {
-                            allowedPokes  = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes)
-                                    : new ArrayList<>(mainPokemonListInclFormes);
-                        } else {
-                            allowedPokes = noLegendaries ? new ArrayList<>(noLegendaryList)
-                                    : new ArrayList<>(mainPokemonList);
-                        }
-                        allowedPokes.removeAll(banned);
-                        List<Pokemon> localAllowed = allowedPokes;
-                        if (area.bannedPokemon.size() > 0) {
-                            localAllowed = new ArrayList<>(allowedPokes);
-                            localAllowed.removeAll(area.bannedPokemon);
-                        }
                         for (Encounter enc : area.encounters) {
-                            enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                            while (enc.pokemon.actuallyCosmetic) {
-                                enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                            }
+                            List<Pokemon> candidates = filterWildCandidates(localAllowed, enc.pokemon, settings);
+                            enc.pokemon = pickWildPowerLvlReplacement(candidates, enc.pokemon, false, null, 100);
                             setFormeForEncounter(enc, enc.pokemon);
                         }
                     } else {
-                        // Entirely random
                         for (Encounter enc : area.encounters) {
-                            enc.pokemon = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
+                            enc.pokemon = pickRandomFilteredWild(localAllowed, enc.pokemon, settings);
                             setFormeForEncounter(enc, enc.pokemon);
                         }
                     }
@@ -1399,9 +1329,8 @@ public abstract class AbstractRomHandler implements RomHandler {
                 }
             }
 
-            // Now, randomize non-Rock Smash Pokemon until we hit the threshold for DexNav
             int crashThreshold = computeDexNavCrashThreshold(encountersInZone);
-            while (crashThreshold < 18 && areasAndEncountersToRandomize.size() > 0) {
+            while (crashThreshold < 18 && !areasAndEncountersToRandomize.isEmpty()) {
                 Set<Integer> areaIndices = areasAndEncountersToRandomize.keySet();
                 int areaIndex = areaIndices.stream().skip(this.random.nextInt(areaIndices.size())).findFirst().orElse(-1);
                 List<Integer> encounterIndices = areasAndEncountersToRandomize.get(areaIndex);
@@ -1409,65 +1338,46 @@ public abstract class AbstractRomHandler implements RomHandler {
                 int randomEncounterIndex = encounterIndices.get(indexInListOfEncounterIndices);
                 EncounterSet area = nonRockSmashAreas.get(areaIndex);
                 Encounter enc = area.encounters.get(randomEncounterIndex);
-                // Assume EITHER catch em all OR type themed OR match strength for now
+                List<Pokemon> localAllowed = baseAllowed;
+                if (!area.bannedPokemon.isEmpty()) {
+                    localAllowed = new ArrayList<>(baseAllowed);
+                    localAllowed.removeAll(area.bannedPokemon);
+                }
                 if (catchEmAll) {
-                    boolean shouldRandomize = doesAnotherEncounterWithSamePokemonExistInArea(enc, area);
-                    if (shouldRandomize) {
-                        enc.pokemon = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
+                    if (doesAnotherEncounterWithSamePokemonExistInArea(enc, area)) {
+                        enc.pokemon = pickRandomFilteredWild(localAllowed, enc.pokemon, settings);
                         setFormeForEncounter(enc, enc.pokemon);
                     }
                 } else if (typeThemed) {
-                    List<Pokemon> possiblePokemon = null;
                     Type areaTheme = getTypeForArea(area);
                     if (!cachedPokeLists.containsKey(areaTheme)) {
-                        List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries) :
-                                pokemonOfType(areaTheme, noLegendaries);
+                        List<Pokemon> pType = allowAltFormes ? pokemonOfTypeInclFormes(areaTheme, noLegendaries)
+                                : pokemonOfType(areaTheme, noLegendaries);
+                        pType.removeIf(pk -> pk == null || pk.actuallyCosmetic);
                         pType.removeAll(banned);
                         cachedPokeLists.put(areaTheme, pType);
                     }
-                    possiblePokemon = cachedPokeLists.get(areaTheme);
-                    if (area.bannedPokemon.size() > 0) {
+                    List<Pokemon> possiblePokemon = cachedPokeLists.get(areaTheme);
+                    if (!area.bannedPokemon.isEmpty()) {
                         possiblePokemon = new ArrayList<>(possiblePokemon);
                         possiblePokemon.removeAll(area.bannedPokemon);
                     }
-                    if (possiblePokemon.size() == 0) {
-                        // Can't use this type for this area
+                    if (possiblePokemon.isEmpty()) {
                         throw new RandomizationException("Could not find a possible Pokemon of the correct type.");
                     }
-                    // Pick a random themed pokemon
-                    enc.pokemon = possiblePokemon.get(this.random.nextInt(possiblePokemon.size()));
-                    while (enc.pokemon.actuallyCosmetic) {
-                        enc.pokemon = possiblePokemon.get(this.random.nextInt(possiblePokemon.size()));
-                    }
+                    enc.pokemon = pickRandomFilteredWild(possiblePokemon, enc.pokemon, settings);
                     setFormeForEncounter(enc, enc.pokemon);
                 } else if (usePowerLevels) {
-                    List<Pokemon> allowedPokes;
-                    if (allowAltFormes) {
-                        allowedPokes  = noLegendaries ? new ArrayList<>(noLegendaryListInclFormes)
-                                : new ArrayList<>(mainPokemonListInclFormes);
-                    } else {
-                        allowedPokes = noLegendaries ? new ArrayList<>(noLegendaryList)
-                                : new ArrayList<>(mainPokemonList);
-                    }
-                    allowedPokes.removeAll(banned);
-                    List<Pokemon> localAllowed = allowedPokes;
-                    if (area.bannedPokemon.size() > 0) {
-                        localAllowed = new ArrayList<>(allowedPokes);
-                        localAllowed.removeAll(area.bannedPokemon);
-                    }
-                    enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                    while (enc.pokemon.actuallyCosmetic) {
-                        enc.pokemon = pickWildPowerLvlReplacement(localAllowed, enc.pokemon, false, null, 100);
-                    }
+                    List<Pokemon> candidates = filterWildCandidates(localAllowed, enc.pokemon, settings);
+                    enc.pokemon = pickWildPowerLvlReplacement(candidates, enc.pokemon, false, null, 100);
                     setFormeForEncounter(enc, enc.pokemon);
                 } else {
-                    // Entirely random
-                    enc.pokemon = pickEntirelyRandomPokemon(allowAltFormes, noLegendaries, area, banned);
+                    enc.pokemon = pickRandomFilteredWild(localAllowed, enc.pokemon, settings);
                     setFormeForEncounter(enc, enc.pokemon);
                 }
                 crashThreshold = computeDexNavCrashThreshold(encountersInZone);
                 encounterIndices.remove(indexInListOfEncounterIndices);
-                if (encounterIndices.size() == 0) {
+                if (encounterIndices.isEmpty()) {
                     areasAndEncountersToRandomize.remove(areaIndex);
                 }
             }
@@ -1658,6 +1568,8 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean usePowerLevels = settings.isTrainersUsePokemonOfSimilarStrength();
         boolean weightByFrequency = settings.isTrainersMatchTypingDistribution();
         boolean noLegendaries = settings.isTrainersBlockLegendaries();
+        boolean keepLegSeparate = !noLegendaries && settings.isTrainersKeepLegendariesSeparate();
+        Settings.TrainerEvolutionStageMod trainerStageMod = settings.getTrainerEvolutionStageMod();
         boolean noEarlyWonderGuard = settings.isTrainersBlockEarlyWonderGuard();
         int levelModifier = settings.isTrainersLevelModified() ? settings.getTrainersLevelModifier() : 0;
         boolean isTypeThemed = settings.getTrainersMod() == Settings.TrainersMod.TYPE_THEMED;
@@ -1892,6 +1804,8 @@ public abstract class AbstractRomHandler implements RomHandler {
                                 usePowerLevels,
                                 typeForTrainer,
                                 noLegendaries,
+                                keepLegSeparate,
+                                trainerStageMod,
                                 wgAllowed,
                                 distributionSetting || (mainPlaythroughSetting && mainPlaythroughTrainers.contains(t.index)),
                                 swapThisMegaEvo,
@@ -3714,6 +3628,174 @@ public abstract class AbstractRomHandler implements RomHandler {
         this.setEggMoves(movesets);
     }
 
+    @Override
+    public void applyEarlyGameMoveSafety(Settings settings) {
+        if (!settings.isEarlyGameMoveSafety()) {
+            return;
+        }
+        checkPokemonRestrictions();
+        Set<Integer> selfKOMoves = new HashSet<>(Arrays.asList(
+                Moves.selfDestruct, Moves.explosion, Moves.memento,
+                Moves.healingWish, Moves.lunarDance, Moves.finalGambit));
+        Set<Integer> uselessEarlyMoves = new HashSet<>(Arrays.asList(
+                Moves.splash, Moves.celebrate, Moves.holdHands, Moves.teleport));
+
+        List<Move> validMoves = new ArrayList<>();
+        List<Move> validDamagingMoves = new ArrayList<>();
+        Map<Type, List<Move>> validTypeMoves = new HashMap<>();
+        Map<Type, List<Move>> validTypeDamagingMoves = new HashMap<>();
+        createSetsOfMoves(settings.isBlockBrokenMovesetMoves(), validMoves, validDamagingMoves,
+                validTypeMoves, validTypeDamagingMoves);
+
+        // Build safe early damaging moves (moderate power 30-65, reliable accuracy, not self-KO or broken)
+        List<Move> safeEarlyAll = new ArrayList<>();
+        for (Move mv : validMoves) {
+            if (!selfKOMoves.contains(mv.number)
+                    && (mv.number >= GlobalConstants.bannedForDamagingMove.length || !GlobalConstants.bannedForDamagingMove[mv.number])
+                    && mv.category != MoveCategory.STATUS
+                    && mv.power >= 30 && mv.power <= 65
+                    && (mv.hitratio >= 90 || mv.hitratio == perfectAccuracy)) {
+                safeEarlyAll.add(mv);
+            }
+        }
+        if (safeEarlyAll.isEmpty()) {
+            for (Move mv : validMoves) {
+                if (!selfKOMoves.contains(mv.number)
+                        && (mv.number >= GlobalConstants.bannedForDamagingMove.length || !GlobalConstants.bannedForDamagingMove[mv.number])
+                        && mv.category != MoveCategory.STATUS
+                        && mv.power > 0) {
+                    safeEarlyAll.add(mv);
+                }
+            }
+        }
+        if (safeEarlyAll.isEmpty()) {
+            return;
+        }
+
+        Map<Integer, Move> moveById = new HashMap<>();
+        for (Move mv : this.getMoves()) {
+            if (mv != null) {
+                moveById.put(mv.number, mv);
+            }
+        }
+
+        Map<Integer, List<MoveLearnt>> movesets = this.getMovesLearnt();
+        boolean changed = false;
+
+        for (Integer pkmnNum : movesets.keySet()) {
+            Pokemon pkmn = findPokemonInPoolWithSpeciesID(mainPokemonListInclFormes, pkmnNum);
+            if (pkmn == null) {
+                List<Pokemon> allPks = this.getPokemonInclFormes();
+                if (pkmnNum >= 0 && pkmnNum < allPks.size()) {
+                    pkmn = allPks.get(pkmnNum);
+                }
+            }
+            if (pkmn == null || pkmn.actuallyCosmetic) {
+                continue;
+            }
+            List<MoveLearnt> moves = movesets.get(pkmnNum);
+            if (moves == null || moves.isEmpty()) {
+                continue;
+            }
+
+            Set<Integer> learntIds = new HashSet<>();
+            for (MoveLearnt ml : moves) {
+                if (ml.move != 0) {
+                    learntIds.add(ml.move);
+                }
+            }
+
+            // 1. Replace self-KO moves learned at or below level 15
+            for (MoveLearnt ml : moves) {
+                if (ml.level > 0 && ml.level <= 15 && selfKOMoves.contains(ml.move)) {
+                    Move replacement = pickSafeEarlyMove(pkmn, safeEarlyAll, learntIds);
+                    if (replacement != null) {
+                        learntIds.remove(ml.move);
+                        ml.move = replacement.number;
+                        learntIds.add(replacement.number);
+                        changed = true;
+                    }
+                }
+            }
+
+            // 2. Ensure at least one usable non-self-KO damaging move by level 5
+            boolean hasEarlyDamaging = false;
+            int firstLv1Idx = -1;
+            int uselessLv1Idx = -1;
+            for (int i = 0; i < moves.size(); i++) {
+                MoveLearnt ml = moves.get(i);
+                if (ml.level == 1 && firstLv1Idx == -1) {
+                    firstLv1Idx = i;
+                }
+                if (ml.level == 1 && uselessLv1Idx == -1 && (uselessEarlyMoves.contains(ml.move) || selfKOMoves.contains(ml.move))) {
+                    uselessLv1Idx = i;
+                }
+                if (ml.level > 0 && ml.level <= 5 && ml.move > 0) {
+                    Move m = moveById.get(ml.move);
+                    if (m != null && !selfKOMoves.contains(m.number) && !uselessEarlyMoves.contains(m.number)
+                            && m.category != MoveCategory.STATUS && (m.power > 0 || GlobalConstants.noPowerNonStatusMoves.contains(m.number))) {
+                        hasEarlyDamaging = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!hasEarlyDamaging) {
+                Move safeMove = pickSafeEarlyMove(pkmn, safeEarlyAll, learntIds);
+                if (safeMove != null) {
+                    int replaceIdx = uselessLv1Idx != -1 ? uselessLv1Idx : firstLv1Idx;
+                    if (replaceIdx != -1) {
+                        learntIds.remove(moves.get(replaceIdx).move);
+                        moves.get(replaceIdx).move = safeMove.number;
+                        learntIds.add(safeMove.number);
+                    } else {
+                        MoveLearnt ml = new MoveLearnt();
+                        ml.level = 1;
+                        ml.move = safeMove.number;
+                        moves.add(0, ml);
+                    }
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed) {
+            for (Integer pkmnNum : movesets.keySet()) {
+                Pokemon pkmn = findPokemonInPoolWithSpeciesID(mainPokemonListInclFormes, pkmnNum);
+                if (pkmn != null && pkmn.actuallyCosmetic && pkmn.baseForme != null) {
+                    List<MoveLearnt> baseMoves = movesets.get(pkmn.baseForme.number);
+                    List<MoveLearnt> formMoves = movesets.get(pkmnNum);
+                    if (baseMoves != null && formMoves != null) {
+                        for (int i = 0; i < Math.min(baseMoves.size(), formMoves.size()); i++) {
+                            formMoves.get(i).move = baseMoves.get(i).move;
+                            formMoves.get(i).level = baseMoves.get(i).level;
+                        }
+                    }
+                }
+            }
+            this.setMovesLearnt(movesets);
+        }
+    }
+
+    private Move pickSafeEarlyMove(Pokemon pkmn, List<Move> safeEarlyAll, Set<Integer> learntIds) {
+        List<Move> stabCandidates = new ArrayList<>();
+        List<Move> generalCandidates = new ArrayList<>();
+        for (Move mv : safeEarlyAll) {
+            if (learntIds.contains(mv.number)) continue;
+            generalCandidates.add(mv);
+            if (mv.type == pkmn.primaryType || mv.type == pkmn.secondaryType) {
+                stabCandidates.add(mv);
+            }
+        }
+        if (!stabCandidates.isEmpty()) {
+            return stabCandidates.get(this.random.nextInt(stabCandidates.size()));
+        }
+        if (!generalCandidates.isEmpty()) {
+            return generalCandidates.get(this.random.nextInt(generalCandidates.size()));
+        }
+        return safeEarlyAll.get(this.random.nextInt(safeEarlyAll.size()));
+    }
+
     private void createSetsOfMoves(boolean noBroken, List<Move> validMoves, List<Move> validDamagingMoves,
                                    Map<Type, List<Move>> validTypeMoves, Map<Type, List<Move>> validTypeDamagingMoves) {
         List<Move> allMoves = this.getMoves();
@@ -3921,103 +4003,192 @@ public abstract class AbstractRomHandler implements RomHandler {
         }
     }
 
-    @Override
-    public void customStarters(Settings settings) {
+    protected enum EvoStage {
+        SINGLE_STAGE, BASE_EVOLVES, MIDDLE_STAGE, FINAL_EVOLVED
+    }
+
+    protected EvoStage getEvoStage(Pokemon pk) {
+        if (pk == null) {
+            return EvoStage.SINGLE_STAGE;
+        }
+        if (!pk.megaEvolutionsTo.isEmpty()) {
+            return EvoStage.FINAL_EVOLVED;
+        }
+        boolean hasPre = !pk.evolutionsTo.isEmpty();
+        boolean hasNext = !pk.evolutionsFrom.isEmpty();
+        if (!hasPre && !hasNext) {
+            return EvoStage.SINGLE_STAGE;
+        }
+        if (!hasPre) {
+            return EvoStage.BASE_EVOLVES;
+        }
+        if (hasNext) {
+            return EvoStage.MIDDLE_STAGE;
+        }
+        return EvoStage.FINAL_EVOLVED;
+    }
+
+    protected boolean hasTwoStepEvolution(Pokemon pk) {
+        if (pk == null || !pk.evolutionsTo.isEmpty() || !pk.megaEvolutionsTo.isEmpty()) {
+            return false;
+        }
+        for (Evolution ev : pk.evolutionsFrom) {
+            if (ev.to != null && ev.to != pk && !ev.to.evolutionsFrom.isEmpty()) {
+                for (Evolution ev2 : ev.to.evolutionsFrom) {
+                    if (ev2.to != null && ev2.to != pk && ev2.to != ev.to) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    protected int getPokemonGeneration(Pokemon pk) {
+        int num = pk.getBaseNumber();
+        if (num <= Species.mew) return 1;
+        if (num <= Species.celebi) return 2;
+        if (num <= Species.deoxys) return 3;
+        if (num <= Species.arceus) return 4;
+        if (num <= Species.genesect) return 5;
+        if (num <= Species.volcanion) return 6;
+        return 7;
+    }
+
+    protected boolean pokemonHasType(Pokemon pk, Type type) {
+        return type != null && (pk.primaryType == type || pk.secondaryType == type);
+    }
+
+    private boolean matchesStarterEvoFilter(Pokemon pk, int evoFilter) {
+        switch (evoFilter) {
+            case 1:
+                return getEvoStage(pk) == EvoStage.SINGLE_STAGE;
+            case 2:
+                return getEvoStage(pk) == EvoStage.BASE_EVOLVES && !hasTwoStepEvolution(pk);
+            case 3:
+                return hasTwoStepEvolution(pk);
+            case 4:
+                return getEvoStage(pk) == EvoStage.BASE_EVOLVES;
+            default:
+                return true;
+        }
+    }
+
+    private List<Pokemon> getStarterCandidatePool(Settings settings) {
+        checkPokemonRestrictions();
         boolean abilitiesUnchanged = settings.getAbilitiesMod() == Settings.AbilitiesMod.UNCHANGED;
-        int[] customStarters = settings.getCustomStarters();
         boolean allowAltFormes = settings.isAllowStarterAltFormes();
         boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
+
+        List<Pokemon> baseList = allowAltFormes ? mainPokemonListInclFormes : mainPokemonList;
+        List<Pokemon> banned = new ArrayList<>(getBannedFormesForPlayerPokemon());
+        if (abilitiesUnchanged) {
+            banned.addAll(getAbilityDependentFormes());
+        }
+        if (banIrregularAltFormes) {
+            banned.addAll(getIrregularFormes());
+        }
+        List<Pokemon> pool = new ArrayList<>();
+        for (Pokemon pk : baseList) {
+            if (pk != null && !pk.actuallyCosmetic && !banned.contains(pk)) {
+                pool.add(pk);
+            }
+        }
+        if (pool.isEmpty()) {
+            for (Pokemon pk : mainPokemonList) {
+                if (pk != null && !pk.actuallyCosmetic) {
+                    pool.add(pk);
+                }
+            }
+        }
+        return pool;
+    }
+
+    private Pokemon pickFilteredStarterSlot(List<Pokemon> pool, List<Pokemon> exclude, Type typeFilter, int genFilter, int evoFilter) {
+        // Progressive fallback: strict -> drop evo -> drop gen -> drop type -> any non-excluded
+        for (int pass = 0; pass < 5; pass++) {
+            boolean useType = (pass < 3) && typeFilter != null;
+            boolean useGen = (pass < 2) && genFilter > 0;
+            boolean useEvo = (pass == 0) && evoFilter > 0;
+            List<Pokemon> matches = new ArrayList<>();
+            for (Pokemon pk : pool) {
+                if (exclude.contains(pk)) continue;
+                if (useType && !pokemonHasType(pk, typeFilter)) continue;
+                if (useGen && getPokemonGeneration(pk) != genFilter) continue;
+                if (useEvo && !matchesStarterEvoFilter(pk, evoFilter)) continue;
+                matches.add(pk);
+            }
+            if (!matches.isEmpty()) {
+                return matches.get(this.random.nextInt(matches.size()));
+            }
+        }
+        return pool.get(this.random.nextInt(pool.size()));
+    }
+
+    private Pokemon pickStarterWithSlotFilters(List<Pokemon> pool, List<Pokemon> exclude, Settings settings,
+                                               int slotIndex, int defaultEvoFilter) {
+        Type typeF = null;
+        int genF = 0;
+        int evoF = defaultEvoFilter;
+        if (settings != null && slotIndex >= 0 && slotIndex < 3) {
+            int[] filterTypes = settings.getStarterFilterType();
+            int[] filterGens = settings.getStarterFilterGen();
+            int[] filterEvos = settings.getStarterFilterEvo();
+            if (filterTypes[slotIndex] > 0 && filterTypes[slotIndex] - 1 < Type.values().length) {
+                typeF = Type.values()[filterTypes[slotIndex] - 1];
+            }
+            genF = filterGens[slotIndex];
+            evoF = filterEvos[slotIndex];
+        }
+        return pickFilteredStarterSlot(pool, exclude, typeF, genF, evoF);
+    }
+
+    @Override
+    public void customStarters(Settings settings) {
+        int[] customStarters = settings.getCustomStarters();
 
         List<Pokemon> romPokemon = getPokemonInclFormes()
                 .stream()
                 .filter(pk -> pk == null || !pk.actuallyCosmetic)
                 .collect(Collectors.toList());
 
-        List<Pokemon> banned = getBannedFormesForPlayerPokemon();
-        pickedStarters = new ArrayList<>();
-        if (abilitiesUnchanged) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
-        // loop to add chosen pokemon to banned, preventing it from being a random option.
-        for (int i = 0; i < customStarters.length; i = i + 1){
-            if (!(customStarters[i] - 1 == 0)){
-                banned.add(romPokemon.get(customStarters[i] - 1));
+        List<Pokemon> pool = getStarterCandidatePool(settings);
+        List<Pokemon> exclude = new ArrayList<>();
+        for (int customStarter : customStarters) {
+            if (customStarter - 1 > 0 && customStarter - 1 < romPokemon.size()) {
+                exclude.add(romPokemon.get(customStarter - 1));
             }
-        }
-        if (customStarters[0] - 1 == 0){
-            Pokemon pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-            while (pickedStarters.contains(pkmn) || banned.contains(pkmn) || pkmn.actuallyCosmetic) {
-                pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-            }
-            pickedStarters.add(pkmn);
-        } else {
-            Pokemon pkmn1 = romPokemon.get(customStarters[0] - 1);
-            pickedStarters.add(pkmn1);
-        }
-        if (customStarters[1] - 1 == 0){
-            Pokemon pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-            while (pickedStarters.contains(pkmn) || banned.contains(pkmn) || pkmn.actuallyCosmetic) {
-                pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-            }
-            pickedStarters.add(pkmn);
-        } else {
-            Pokemon pkmn2 = romPokemon.get(customStarters[1] - 1);
-            pickedStarters.add(pkmn2);
         }
 
-        if (isYellow()) {
-            setStarters(pickedStarters);
-        } else {
-            if (customStarters[2] - 1 == 0){
-                Pokemon pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-                while (pickedStarters.contains(pkmn) || banned.contains(pkmn) || pkmn.actuallyCosmetic) {
-                    pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
+        pickedStarters = new ArrayList<>();
+        int count = isYellow() ? 2 : starterCount();
+        for (int i = 0; i < count; i++) {
+            if (i < 3 && customStarters[i] - 1 != 0) {
+                Pokemon chosen = romPokemon.get(customStarters[i] - 1);
+                pickedStarters.add(chosen);
+                if (!exclude.contains(chosen)) {
+                    exclude.add(chosen);
                 }
+            } else if (i < 3) {
+                Pokemon pkmn = pickStarterWithSlotFilters(pool, exclude, settings, i, 0);
                 pickedStarters.add(pkmn);
+                exclude.add(pkmn);
             } else {
-                Pokemon pkmn3 = romPokemon.get(customStarters[2] - 1);
-                pickedStarters.add(pkmn3);
-            }
-            if (starterCount() > 3) {
-                for (int i = 3; i < starterCount(); i++) {
-                    Pokemon pkmn = random2EvosPokemon(allowAltFormes);
-                    while (pickedStarters.contains(pkmn)) {
-                        pkmn = random2EvosPokemon(allowAltFormes);
-                    }
-                    pickedStarters.add(pkmn);
-                }
-                setStarters(pickedStarters);
-            } else {
-                setStarters(pickedStarters);
+                Pokemon pkmn = pickStarterWithSlotFilters(pool, exclude, null, i, 3);
+                pickedStarters.add(pkmn);
+                exclude.add(pkmn);
             }
         }
+        setStarters(pickedStarters);
     }
 
     @Override
     public void randomizeStarters(Settings settings) {
-        boolean abilitiesUnchanged = settings.getAbilitiesMod() == Settings.AbilitiesMod.UNCHANGED;
-        boolean allowAltFormes = settings.isAllowStarterAltFormes();
-        boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
-
         int starterCount = starterCount();
         pickedStarters = new ArrayList<>();
-        List<Pokemon> banned = getBannedFormesForPlayerPokemon();
-        if (abilitiesUnchanged) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
+        List<Pokemon> pool = getStarterCandidatePool(settings);
         for (int i = 0; i < starterCount; i++) {
-            Pokemon pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-            while (pickedStarters.contains(pkmn) || banned.contains(pkmn) || pkmn.actuallyCosmetic) {
-                pkmn = allowAltFormes ? randomPokemonInclFormes() : randomPokemon();
-            }
+            Pokemon pkmn = pickStarterWithSlotFilters(pool, pickedStarters, settings, i, 0);
             pickedStarters.add(pkmn);
         }
         setStarters(pickedStarters);
@@ -4025,28 +4196,199 @@ public abstract class AbstractRomHandler implements RomHandler {
 
     @Override
     public void randomizeBasicTwoEvosStarters(Settings settings) {
-        boolean abilitiesUnchanged = settings.getAbilitiesMod() == Settings.AbilitiesMod.UNCHANGED;
-        boolean allowAltFormes = settings.isAllowStarterAltFormes();
-        boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
-
         int starterCount = starterCount();
         pickedStarters = new ArrayList<>();
-        List<Pokemon> banned = getBannedFormesForPlayerPokemon();
-        if (abilitiesUnchanged) {
-            List<Pokemon> abilityDependentFormes = getAbilityDependentFormes();
-            banned.addAll(abilityDependentFormes);
-        }
-        if (banIrregularAltFormes) {
-            banned.addAll(getIrregularFormes());
-        }
+        List<Pokemon> pool = getStarterCandidatePool(settings);
         for (int i = 0; i < starterCount; i++) {
-            Pokemon pkmn = random2EvosPokemon(allowAltFormes);
-            while (pickedStarters.contains(pkmn) || banned.contains(pkmn)) {
-                pkmn = random2EvosPokemon(allowAltFormes);
-            }
+            Pokemon pkmn = pickFilteredStarterSlot(pool, pickedStarters, null, 0, 3);
             pickedStarters.add(pkmn);
         }
         setStarters(pickedStarters);
+    }
+
+    @Override
+    public void randomizeBaseSameTypeStarters(Settings settings) {
+        int starterCount = starterCount();
+        pickedStarters = new ArrayList<>();
+        List<Pokemon> pool = getStarterCandidatePool(settings);
+
+        Type chosenType = null;
+        int typeOrd = settings.getStarterSameTypeOrdinal();
+        if (typeOrd > 0 && typeOrd - 1 < Type.values().length) {
+            Type candidate = Type.values()[typeOrd - 1];
+            if (typeInGame(candidate)) {
+                chosenType = candidate;
+            }
+        }
+        if (chosenType == null) {
+            chosenType = randomType();
+        }
+
+        // Prefer base with evolutions (pass 0 = evoFilter 4), then any base/single-stage of that type, then any of that type
+        for (int i = 0; i < starterCount; i++) {
+            Pokemon pkmn = pickSameTypeBaseStarter(pool, pickedStarters, chosenType);
+            pickedStarters.add(pkmn);
+        }
+        setStarters(pickedStarters);
+    }
+
+    private Pokemon pickSameTypeBaseStarter(List<Pokemon> pool, List<Pokemon> exclude, Type targetType) {
+        List<Pokemon> tier1 = new ArrayList<>();
+        List<Pokemon> tier2 = new ArrayList<>();
+        List<Pokemon> tier3 = new ArrayList<>();
+        for (Pokemon pk : pool) {
+            if (exclude.contains(pk)) continue;
+            if (pokemonHasType(pk, targetType)) {
+                tier3.add(pk);
+                if (pk.evolutionsTo.isEmpty() && pk.megaEvolutionsTo.isEmpty()) {
+                    tier2.add(pk);
+                    if (!pk.evolutionsFrom.isEmpty()) {
+                        tier1.add(pk);
+                    }
+                }
+            }
+        }
+        if (!tier1.isEmpty()) return tier1.get(this.random.nextInt(tier1.size()));
+        if (!tier2.isEmpty()) return tier2.get(this.random.nextInt(tier2.size()));
+        if (!tier3.isEmpty()) return tier3.get(this.random.nextInt(tier3.size()));
+        return pickFilteredStarterSlot(pool, exclude, null, 0, 4);
+    }
+
+    @Override
+    public void randomizeNoEvoStarters(Settings settings) {
+        int starterCount = starterCount();
+        pickedStarters = new ArrayList<>();
+        List<Pokemon> pool = getStarterCandidatePool(settings);
+        for (int i = 0; i < starterCount; i++) {
+            List<Pokemon> nonLegNoEvo = new ArrayList<>();
+            List<Pokemon> anyNoEvo = new ArrayList<>();
+            for (Pokemon pk : pool) {
+                if (pickedStarters.contains(pk)) continue;
+                if (getEvoStage(pk) == EvoStage.SINGLE_STAGE) {
+                    anyNoEvo.add(pk);
+                    if (!pk.isLegendary() && !ultraBeastList.contains(pk)) {
+                        nonLegNoEvo.add(pk);
+                    }
+                }
+            }
+            Pokemon picked;
+            if (!nonLegNoEvo.isEmpty()) {
+                picked = nonLegNoEvo.get(this.random.nextInt(nonLegNoEvo.size()));
+            } else if (!anyNoEvo.isEmpty()) {
+                picked = anyNoEvo.get(this.random.nextInt(anyNoEvo.size()));
+            } else {
+                picked = pickFilteredStarterSlot(pool, pickedStarters, null, 0, 0);
+            }
+            pickedStarters.add(picked);
+        }
+        setStarters(pickedStarters);
+    }
+
+    @Override
+    public void randomizeTriangleStarters(Settings settings) {
+        int starterCount = starterCount();
+        pickedStarters = new ArrayList<>();
+        List<Pokemon> pool = getStarterCandidatePool(settings);
+        if (starterCount < 3) {
+            for (int i = 0; i < starterCount; i++) {
+                pickedStarters.add(pickFilteredStarterSlot(pool, pickedStarters, null, 0, 4));
+            }
+            setStarters(pickedStarters);
+            return;
+        }
+
+        int gen = generationOfPokemon();
+        boolean effUpdated = isEffectivenessUpdated();
+        List<Type> validTypes = Type.getAllTypes(gen);
+        Map<Type, List<Pokemon>> baseByType = new HashMap<>();
+        for (Type t : validTypes) {
+            List<Pokemon> list = new ArrayList<>();
+            for (Pokemon pk : pool) {
+                if (getEvoStage(pk) == EvoStage.BASE_EVOLVES && pokemonHasType(pk, t)) {
+                    list.add(pk);
+                }
+            }
+            if (!list.isEmpty()) {
+                baseByType.put(t, list);
+            }
+        }
+
+        List<Type[]> pureTriangles = new ArrayList<>();
+        List<Type[]> anyTriangles = new ArrayList<>();
+        for (Type t0 : baseByType.keySet()) {
+            List<Type> se0 = Effectiveness.superEffective(t0, gen, effUpdated);
+            for (Type t1 : se0) {
+                if (t1 == t0 || !baseByType.containsKey(t1)) continue;
+                List<Type> se1 = Effectiveness.superEffective(t1, gen, effUpdated);
+                for (Type t2 : se1) {
+                    if (t2 == t0 || t2 == t1 || !baseByType.containsKey(t2)) continue;
+                    List<Type> se2 = Effectiveness.superEffective(t2, gen, effUpdated);
+                    if (se2.contains(t0)) {
+                        anyTriangles.add(new Type[]{t0, t1, t2});
+                        // Strictly one-way weakness cycle (t0 doesn't beat t2, etc.)
+                        if (!se0.contains(t2) && !se1.contains(t0) && !se2.contains(t1)) {
+                            pureTriangles.add(new Type[]{t0, t1, t2});
+                        }
+                    }
+                }
+            }
+        }
+
+        List<Type[]> triangles = !pureTriangles.isEmpty() ? pureTriangles : anyTriangles;
+        Collections.shuffle(triangles, this.random);
+
+        boolean chosen = false;
+        for (Type[] tri : triangles) {
+            // Try finding 3 distinct base-evolving Pokemon (preferring pure/non-conflicting dual types)
+            List<Pokemon> picked = tryPickTrianglePokemon(tri, baseByType, gen, effUpdated);
+            if (picked != null) {
+                pickedStarters.addAll(picked);
+                chosen = true;
+                break;
+            }
+        }
+
+        if (!chosen) {
+            for (int i = 0; i < starterCount; i++) {
+                pickedStarters.add(pickFilteredStarterSlot(pool, pickedStarters, null, 0, 4));
+            }
+        } else {
+            for (int i = 3; i < starterCount; i++) {
+                pickedStarters.add(pickFilteredStarterSlot(pool, pickedStarters, null, 0, 4));
+            }
+        }
+        setStarters(pickedStarters);
+    }
+
+    private List<Pokemon> tryPickTrianglePokemon(Type[] tri, Map<Type, List<Pokemon>> baseByType, int gen, boolean effUpdated) {
+        // Attempt up to 30 draws preferring monotype or non-reversed matchups
+        List<Pokemon> l0 = baseByType.get(tri[0]);
+        List<Pokemon> l1 = baseByType.get(tri[1]);
+        List<Pokemon> l2 = baseByType.get(tri[2]);
+        for (int attempt = 0; attempt < 30; attempt++) {
+            Pokemon p0 = l0.get(this.random.nextInt(l0.size()));
+            Pokemon p1 = l1.get(this.random.nextInt(l1.size()));
+            Pokemon p2 = l2.get(this.random.nextInt(l2.size()));
+            if (p0.equals(p1) || p0.equals(p2) || p1.equals(p2)) continue;
+            if (attempt < 20 && (!triangleMatchupClean(p0, tri[0], p1, gen, effUpdated)
+                    || !triangleMatchupClean(p1, tri[1], p2, gen, effUpdated)
+                    || !triangleMatchupClean(p2, tri[2], p0, gen, effUpdated))) {
+                continue;
+            }
+            return Arrays.asList(p0, p1, p2);
+        }
+        return null;
+    }
+
+    private boolean triangleMatchupClean(Pokemon attacker, Type atkType, Pokemon defender, int gen, boolean effUpdated) {
+        if (gen == 1) {
+            return attacker.secondaryType == null || attacker.secondaryType == attacker.primaryType
+                    || !Effectiveness.superEffective(atkType, 1, effUpdated).isEmpty();
+        }
+        Map<Type, Effectiveness> effs = Effectiveness.against(defender.primaryType, defender.secondaryType, gen, effUpdated);
+        if (effs == null) return true;
+        Effectiveness e = effs.get(atkType);
+        return e == Effectiveness.DOUBLE || e == Effectiveness.QUADRUPLE;
     }
 
     @Override
@@ -5920,8 +6262,6 @@ public abstract class AbstractRomHandler implements RomHandler {
         this.setShopItems(currentItems);
     }
 
-    // Note: If you use this on a game where the amount of randomizable shop items is greater than the amount of
-    // possible items, you will get owned by the while loop
     @Override
     public void randomizeShopItems(Settings settings) {
         boolean banBadItems = settings.isBanBadRandomShopItems();
@@ -5930,9 +6270,11 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean balancePrices = settings.isBalanceShopPrices();
         boolean placeEvolutionItems = settings.isGuaranteeEvolutionItems();
         boolean placeXItems = settings.isGuaranteeXItems();
+        boolean placeTMItems = settings.isGuaranteeTMItems();
 
         if (this.getShopItems() == null) return;
-        ItemList possibleItems = banBadItems ? this.getNonBadItems() : this.getAllowedItems();
+        ItemList baseAllowed = this.getAllowedItems();
+        ItemList possibleItems = (banBadItems ? this.getNonBadItems() : baseAllowed).copy();
         if (banRegularShopItems) {
             possibleItems.banSingles(this.getRegularShopItems().stream().mapToInt(Integer::intValue).toArray());
         }
@@ -5941,84 +6283,115 @@ public abstract class AbstractRomHandler implements RomHandler {
         }
         Map<Integer, Shop> currentItems = this.getShopItems();
 
-        int shopItemCount = currentItems.values().stream().mapToInt(s -> s.items.size()).sum();
+        int totalShopSlots = currentItems.values().stream().mapToInt(s -> s.items.size()).sum();
 
-        List<Integer> newItems = new ArrayList<>();
-        Map<Integer, Shop> newItemsMap = new TreeMap<>();
-        int newItem;
         List<Integer> guaranteedItems = new ArrayList<>();
         if (placeEvolutionItems) {
-            guaranteedItems.addAll(getEvolutionItems());
+            for (Integer id : getEvolutionItems()) {
+                if (!guaranteedItems.contains(id) && guaranteedItems.size() < totalShopSlots) {
+                    guaranteedItems.add(id);
+                }
+            }
         }
         if (placeXItems) {
-            guaranteedItems.addAll(getXItems());
-        }
-        if (placeEvolutionItems || placeXItems) {
-            newItems.addAll(guaranteedItems);
-            shopItemCount = shopItemCount - newItems.size();
-
-            for (int i = 0; i < shopItemCount; i++) {
-                while (newItems.contains(newItem = possibleItems.randomNonTM(this.random)));
-                newItems.add(newItem);
+            for (Integer id : getXItems()) {
+                if (!guaranteedItems.contains(id) && guaranteedItems.size() < totalShopSlots) {
+                    guaranteedItems.add(id);
+                }
             }
+        }
+        if (placeTMItems) {
+            String[] itemNames = this.getItemNames();
+            int maxItemId = itemNames != null ? itemNames.length - 1 : 0;
+            List<Integer> tmIds = new ArrayList<>();
+            for (int id = 1; id <= maxItemId; id++) {
+                if (baseAllowed.isTM(id)) {
+                    tmIds.add(id);
+                }
+            }
+            Collections.shuffle(tmIds, this.random);
+            for (Integer id : tmIds) {
+                if (!guaranteedItems.contains(id) && guaranteedItems.size() < totalShopSlots) {
+                    guaranteedItems.add(id);
+                }
+            }
+        }
 
-            // Guarantee main-game
+        Map<Integer, Shop> newItemsMap = new TreeMap<>();
+        int remainingSlots = Math.max(0, totalShopSlots - guaranteedItems.size());
+        List<Integer> fillerItems = new ArrayList<>();
+        Set<Integer> usedAll = new HashSet<>(guaranteedItems);
+        for (int i = 0; i < remainingSlots; i++) {
+            int newItem = 0;
+            int attempts = 0;
+            do {
+                newItem = possibleItems.randomNonTM(this.random);
+                attempts++;
+            } while (usedAll.contains(newItem) && attempts < 2000);
+            fillerItems.add(newItem);
+            usedAll.add(newItem);
+        }
+
+        if (!guaranteedItems.isEmpty()) {
             List<Integer> mainGameShops = new ArrayList<>();
             List<Integer> nonMainGameShops = new ArrayList<>();
-            for (int i: currentItems.keySet()) {
+            int mainSlotCount = 0;
+            for (int i : currentItems.keySet()) {
                 if (currentItems.get(i).isMainGame) {
                     mainGameShops.add(i);
+                    mainSlotCount += currentItems.get(i).items.size();
                 } else {
                     nonMainGameShops.add(i);
                 }
             }
 
-            // Place items in non-main-game shops; skip over guaranteed items
-            Collections.shuffle(newItems, this.random);
-            for (int i: nonMainGameShops) {
-                int j = 0;
+            Collections.shuffle(guaranteedItems, this.random);
+            Collections.shuffle(fillerItems, this.random);
+
+            int mainGuaranteedCount = Math.min(guaranteedItems.size(), mainSlotCount);
+            List<Integer> mainPool = new ArrayList<>(guaranteedItems.subList(0, mainGuaranteedCount));
+            List<Integer> overflowGuaranteed = new ArrayList<>(guaranteedItems.subList(mainGuaranteedCount, guaranteedItems.size()));
+
+            List<Integer> nonMainPool = new ArrayList<>(overflowGuaranteed);
+            int nonMainSlots = totalShopSlots - mainSlotCount;
+            while (nonMainPool.size() < nonMainSlots && !fillerItems.isEmpty()) {
+                nonMainPool.add(fillerItems.remove(0));
+            }
+            mainPool.addAll(fillerItems);
+
+            Collections.shuffle(nonMainPool, this.random);
+            Collections.shuffle(mainPool, this.random);
+
+            Iterator<Integer> nonMainIter = nonMainPool.iterator();
+            for (int i : nonMainGameShops) {
                 List<Integer> newShopItems = new ArrayList<>();
                 Shop oldShop = currentItems.get(i);
-                for (Integer ignored: oldShop.items) {
-                    Integer item = newItems.get(j);
-                    while (guaranteedItems.contains(item)) {
-                        j++;
-                        item = newItems.get(j);
-                    }
-                    newShopItems.add(item);
-                    newItems.remove(item);
+                for (Integer ignored : oldShop.items) {
+                    newShopItems.add(nonMainIter.next());
                 }
                 Shop shop = new Shop(oldShop);
                 shop.items = newShopItems;
                 newItemsMap.put(i, shop);
             }
 
-            // Place items in main-game shops
-            Collections.shuffle(newItems, this.random);
-            for (int i: mainGameShops) {
+            Iterator<Integer> mainIter = mainPool.iterator();
+            for (int i : mainGameShops) {
                 List<Integer> newShopItems = new ArrayList<>();
                 Shop oldShop = currentItems.get(i);
-                for (Integer ignored: oldShop.items) {
-                    Integer item = newItems.get(0);
-                    newShopItems.add(item);
-                    newItems.remove(0);
+                for (Integer ignored : oldShop.items) {
+                    newShopItems.add(mainIter.next());
                 }
                 Shop shop = new Shop(oldShop);
                 shop.items = newShopItems;
                 newItemsMap.put(i, shop);
             }
         } else {
-            for (int i = 0; i < shopItemCount; i++) {
-                while (newItems.contains(newItem = possibleItems.randomNonTM(this.random)));
-                newItems.add(newItem);
-            }
-
-            Iterator<Integer> newItemsIter = newItems.iterator();
-
-            for (int i: currentItems.keySet()) {
+            Collections.shuffle(fillerItems, this.random);
+            Iterator<Integer> newItemsIter = fillerItems.iterator();
+            for (int i : currentItems.keySet()) {
                 List<Integer> newShopItems = new ArrayList<>();
                 Shop oldShop = currentItems.get(i);
-                for (Integer ignored: oldShop.items) {
+                for (Integer ignored : oldShop.items) {
                     newShopItems.add(newItemsIter.next());
                 }
                 Shop shop = new Shop(oldShop);
@@ -6848,7 +7221,9 @@ public abstract class AbstractRomHandler implements RomHandler {
 
 
     private Pokemon pickTrainerPokeReplacement(Pokemon current, boolean usePowerLevels, Type type,
-                                               boolean noLegendaries, boolean wonderGuardAllowed,
+                                               boolean noLegendaries, boolean keepLegSeparate,
+                                               Settings.TrainerEvolutionStageMod trainerStageMod,
+                                               boolean wonderGuardAllowed,
                                                boolean usePlacementHistory, boolean swapMegaEvos,
                                                boolean abilitiesAreRandomized, boolean allowAltFormes,
                                                boolean banIrregularAltFormes) {
@@ -6908,6 +7283,7 @@ public abstract class AbstractRomHandler implements RomHandler {
         if (!withoutBannedPokemon.isEmpty()) {
             pickFrom = withoutBannedPokemon;
         }
+        pickFrom = filterFoeCandidates(pickFrom, current, keepLegSeparate, trainerStageMod);
 
         if (usePowerLevels) {
             // start with within 10% and add 5% either direction till we find
@@ -6917,18 +7293,22 @@ public abstract class AbstractRomHandler implements RomHandler {
             int maxTarget = currentBST + currentBST / 10;
             List<Pokemon> canPick = new ArrayList<>();
             int expandRounds = 0;
-            while (canPick.isEmpty() || (canPick.size() < 3 && expandRounds < 2)) {
+            while ((canPick.isEmpty() || (canPick.size() < 3 && expandRounds < 2)) && expandRounds < 40) {
                 for (Pokemon pk : pickFrom) {
                     if (pk.bstForPowerLevels() >= minTarget
                             && pk.bstForPowerLevels() <= maxTarget
                             && (wonderGuardAllowed || (pk.ability1 != Abilities.wonderGuard
-                                    && pk.ability2 != Abilities.wonderGuard && pk.ability3 != Abilities.wonderGuard))) {
+                                    && pk.ability2 != Abilities.wonderGuard && pk.ability3 != Abilities.wonderGuard))
+                            && !canPick.contains(pk)) {
                         canPick.add(pk);
                     }
                 }
-                minTarget -= currentBST / 20;
-                maxTarget += currentBST / 20;
+                minTarget -= Math.max(10, currentBST / 20);
+                maxTarget += Math.max(10, currentBST / 20);
                 expandRounds++;
+            }
+            if (canPick.isEmpty()) {
+                canPick = pickFrom;
             }
             // If usePlacementHistory is True, then we need to do some
             // extra checking to make sure the randomly chosen pokemon
@@ -6953,10 +7333,12 @@ public abstract class AbstractRomHandler implements RomHandler {
                 return pickFrom.get(this.random.nextInt(pickFrom.size()));
             } else {
                 Pokemon pk = pickFrom.get(this.random.nextInt(pickFrom.size()));
-                while (pk.ability1 == Abilities.wonderGuard
+                int tries = 0;
+                while ((pk.ability1 == Abilities.wonderGuard
                         || pk.ability2 == Abilities.wonderGuard
-                        || pk.ability3 == Abilities.wonderGuard) {
+                        || pk.ability3 == Abilities.wonderGuard) && tries < 200) {
                     pk = pickFrom.get(this.random.nextInt(pickFrom.size()));
+                    tries++;
                 }
                 return pk;
             }
@@ -6973,7 +7355,7 @@ public abstract class AbstractRomHandler implements RomHandler {
         int maxTarget = currentBST + currentBST / 10;
         List<Pokemon> canPick = new ArrayList<>();
         int expandRounds = 0;
-        while (canPick.isEmpty() || (canPick.size() < 3 && expandRounds < 3)) {
+        while ((canPick.isEmpty() || (canPick.size() < 3 && expandRounds < 3)) && expandRounds < 40) {
             for (Pokemon pk : pokemonPool) {
                 if (pk.bstForPowerLevels() >= minTarget && pk.bstForPowerLevels() <= maxTarget
                         && (!banSamePokemon || pk != current) && (usedUp == null || !usedUp.contains(pk))
@@ -6981,9 +7363,12 @@ public abstract class AbstractRomHandler implements RomHandler {
                     canPick.add(pk);
                 }
             }
-            minTarget -= currentBST / 20;
-            maxTarget += currentBST / 20;
+            minTarget -= Math.max(1, currentBST / 20);
+            maxTarget += Math.max(1, currentBST / 20);
             expandRounds++;
+        }
+        if (canPick.isEmpty()) {
+            return pokemonPool.get(this.random.nextInt(pokemonPool.size()));
         }
         return canPick.get(this.random.nextInt(canPick.size()));
     }
@@ -7049,16 +7434,19 @@ public abstract class AbstractRomHandler implements RomHandler {
         int maxTarget = limitBST ? currentBST : currentBST + currentBST / 10;
         List<Pokemon> canPick = new ArrayList<>();
         int expandRounds = 0;
-        while (canPick.isEmpty() || (canPick.size() < 3 && expandRounds < 3)) {
+        while ((canPick.isEmpty() || (canPick.size() < 3 && expandRounds < 3)) && expandRounds < 40) {
             for (Pokemon pk : pokemonPool) {
                 if (pk.bstForPowerLevels() >= minTarget && pk.bstForPowerLevels() <= maxTarget
                         && (!banSamePokemon || pk != current) && !canPick.contains(pk)) {
                     canPick.add(pk);
                 }
             }
-            minTarget -= currentBST / 20;
-            maxTarget += currentBST / 20;
+            minTarget -= Math.max(10, currentBST / 20);
+            maxTarget += Math.max(10, currentBST / 20);
             expandRounds++;
+        }
+        if (canPick.isEmpty()) {
+            return pokemonPool.get(this.random.nextInt(pokemonPool.size()));
         }
         return canPick.get(this.random.nextInt(canPick.size()));
     }
@@ -7127,6 +7515,8 @@ public abstract class AbstractRomHandler implements RomHandler {
         boolean allowAltFormes = settings.isAllowTotemAltFormes();
         boolean banIrregularAltFormes = settings.isBanIrregularAltFormes();
         boolean abilitiesAreRandomized = settings.getAbilitiesMod() == Settings.AbilitiesMod.RANDOMIZE;
+        boolean keepLegSeparate = settings.isTotemsKeepLegendariesSeparate();
+        Settings.TrainerEvolutionStageMod totemStageMod = settings.getTotemEvolutionStageMod();
 
         checkPokemonRestrictions();
         List<TotemPokemon> currentTotemPokemon = this.getTotemPokemon();
@@ -7144,8 +7534,9 @@ public abstract class AbstractRomHandler implements RomHandler {
                         .stream()
                         .filter(pk -> !pk.actuallyCosmetic)
                         .collect(Collectors.toList());
-        List<Pokemon> pokemonLeft = new ArrayList<>(!allowAltFormes ? mainPokemonList : listInclFormesExclCosmetics);
-        pokemonLeft.removeAll(banned);
+        List<Pokemon> baseValidPool = new ArrayList<>(!allowAltFormes ? mainPokemonList : listInclFormesExclCosmetics);
+        baseValidPool.removeAll(banned);
+        List<Pokemon> pokemonLeft = new ArrayList<>(baseValidPool);
         for (TotemPokemon old : currentTotemPokemon) {
             TotemPokemon newTotem = new TotemPokemon();
             newTotem.heldItem = old.heldItem;
@@ -7156,14 +7547,19 @@ public abstract class AbstractRomHandler implements RomHandler {
                     oldPK = getAltFormeOfPokemon(oldPK, old.forme);
                 }
 
+                List<Pokemon> totemCandidates = filterFoeCandidates(pokemonLeft, oldPK, keepLegSeparate, totemStageMod);
+                if (totemCandidates == pokemonLeft && (keepLegSeparate || totemStageMod != Settings.TrainerEvolutionStageMod.UNCHANGED)) {
+                    totemCandidates = filterFoeCandidates(baseValidPool, oldPK, keepLegSeparate, totemStageMod);
+                }
+
                 if (similarStrengthTotem) {
                     newPK = pickStaticPowerLvlReplacement(
-                            pokemonLeft,
+                            totemCandidates,
                             oldPK,
                             true,
                             false);
                 } else {
-                    newPK = pokemonLeft.remove(this.random.nextInt(pokemonLeft.size()));
+                    newPK = totemCandidates.get(this.random.nextInt(totemCandidates.size()));
                 }
 
                 pokemonLeft.remove(newPK);
@@ -7176,8 +7572,7 @@ public abstract class AbstractRomHandler implements RomHandler {
                     newTotem.level = Math.min(100, (int) Math.round(newTotem.level * (1 + levelModifier / 100.0)));
                 }
                 if (pokemonLeft.size() == 0) {
-                    pokemonLeft.addAll(!allowAltFormes ? mainPokemonList : listInclFormesExclCosmetics);
-                    pokemonLeft.removeAll(banned);
+                    pokemonLeft.addAll(baseValidPool);
                 }
             } else {
                 newTotem.pkmn = old.pkmn;
@@ -7197,14 +7592,18 @@ public abstract class AbstractRomHandler implements RomHandler {
                     if (oldAlly.forme > 0) {
                         oldAllyPK = getAltFormeOfPokemon(oldAllyPK, oldAlly.forme);
                     }
+                    List<Pokemon> allyCandidates = filterFoeCandidates(pokemonLeft, oldAllyPK, keepLegSeparate, totemStageMod);
+                    if (allyCandidates == pokemonLeft && (keepLegSeparate || totemStageMod != Settings.TrainerEvolutionStageMod.UNCHANGED)) {
+                        allyCandidates = filterFoeCandidates(baseValidPool, oldAllyPK, keepLegSeparate, totemStageMod);
+                    }
                     if (similarStrengthAllies) {
                         newAllyPK = pickStaticPowerLvlReplacement(
-                                pokemonLeft,
+                                allyCandidates,
                                 oldAllyPK,
                                 true,
                                 false);
                     } else {
-                        newAllyPK = pokemonLeft.remove(this.random.nextInt(pokemonLeft.size()));
+                        newAllyPK = allyCandidates.get(this.random.nextInt(allyCandidates.size()));
                     }
 
                     pokemonLeft.remove(newAllyPK);
@@ -7218,8 +7617,7 @@ public abstract class AbstractRomHandler implements RomHandler {
 
                     newTotem.allies.put(oldAllyIndex,newAlly);
                     if (pokemonLeft.size() == 0) {
-                        pokemonLeft.addAll(!allowAltFormes ? mainPokemonList : listInclFormesExclCosmetics);
-                        pokemonLeft.removeAll(banned);
+                        pokemonLeft.addAll(baseValidPool);
                     }
                 }
             } else {
@@ -7486,6 +7884,52 @@ public abstract class AbstractRomHandler implements RomHandler {
     @Override
     public boolean isYellow() {
         return false;
+    }
+
+    private Pokemon forcedIntroPokemon = null;
+
+    protected Pokemon getForcedIntroPokemon() {
+        return forcedIntroPokemon;
+    }
+
+    @Override
+    public void randomizeIntroPokemon(Settings settings) {
+        if (settings == null || settings.getIntroPokemonMod() == Settings.IntroPokemonMod.RANDOM) {
+            forcedIntroPokemon = null;
+            randomizeIntroPokemon();
+            return;
+        }
+        if (settings.getIntroPokemonMod() == Settings.IntroPokemonMod.UNCHANGED) {
+            return;
+        }
+        Pokemon target = null;
+        if (settings.getIntroPokemonMod() == Settings.IntroPokemonMod.FIRST_STARTER) {
+            if (pickedStarters != null && !pickedStarters.isEmpty()) {
+                target = pickedStarters.get(0);
+            } else {
+                List<Pokemon> starters = getStarters();
+                if (starters != null && !starters.isEmpty()) {
+                    target = starters.get(0);
+                }
+            }
+        } else if (settings.getIntroPokemonMod() == Settings.IntroPokemonMod.CUSTOM) {
+            int idx = settings.getCustomIntroPokemon();
+            List<Pokemon> allPokes = getPokemon();
+            if (idx > 0 && idx < allPokes.size()) {
+                target = allPokes.get(idx);
+            }
+        }
+        forcedIntroPokemon = target;
+        try {
+            randomizeIntroPokemon();
+        } finally {
+            forcedIntroPokemon = null;
+        }
+    }
+
+    @Override
+    public boolean supportsIntroPokemonSelection() {
+        return true;
     }
 
     @Override

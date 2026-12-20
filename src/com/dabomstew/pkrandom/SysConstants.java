@@ -6,6 +6,7 @@ package com.dabomstew.pkrandom;
 /*--                      relating to file I/O and the updating system.     --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -32,9 +33,9 @@ public class SysConstants {
 
     public static final String AUTOUPDATE_URL = "http://pokehacks.dabomstew.com/randomizer/autoupdate/";
     public static final String WEBSITE_URL = "http://pokehacks.dabomstew.com/randomizer/";
-    public static final String WEBSITE_URL_ZX = "https://github.com/Ajarmar/universal-pokemon-randomizer-zx/releases";
-    public static final String WIKI_URL_ZX = "https://github.com/Ajarmar/universal-pokemon-randomizer-zx/wiki";
-    public static final String API_URL_ZX = "https://api.github.com/repos/ajarmar/universal-pokemon-randomizer-zx/releases/latest";
+    public static final String WEBSITE_URL_ZX = "https://github.com/Gas1312/Universal-Pokemon-Randomizer-ZX-GAS1312/releases";
+    public static final String WIKI_URL_ZX = "https://github.com/Gas1312/Universal-Pokemon-Randomizer-ZX-GAS1312#readme";
+    public static final String API_URL_ZX = "https://api.github.com/repos/Gas1312/Universal-Pokemon-Randomizer-ZX-GAS1312/releases/latest";
     public static final int UPDATE_VERSION = 1721;
     public static final String ROOT_PATH = getRootPath();
     public static final String LINE_SEP = System.getProperty("line.separator");

@@ -2402,10 +2402,17 @@ public class Gen2RomHandler extends AbstractGBCRomHandler {
         // Intro sprite
 
         // Pick a pokemon
-        int pokemon = this.random.nextInt(Gen2Constants.pokemonCount) + 1;
-        while (pokemon == Species.unown) {
-            // Unown is banned
+        Pokemon forced = getForcedIntroPokemon();
+        int pokemon;
+        if (forced != null && forced.number >= 1 && forced.number <= Gen2Constants.pokemonCount
+                && forced.number != Species.unown) {
+            pokemon = forced.number;
+        } else {
             pokemon = this.random.nextInt(Gen2Constants.pokemonCount) + 1;
+            while (pokemon == Species.unown) {
+                // Unown is banned
+                pokemon = this.random.nextInt(Gen2Constants.pokemonCount) + 1;
+            }
         }
 
         rom[romEntry.getValue("IntroSpriteOffset")] = (byte) pokemon;

@@ -3450,7 +3450,8 @@ public class Gen5RomHandler extends AbstractDSRomHandler {
     @Override
     public void randomizeIntroPokemon() {
         try {
-            int introPokemon = randomPokemon().number;
+            Pokemon forced = getForcedIntroPokemon();
+            int introPokemon = forced != null ? forced.getBaseNumber() : randomPokemon().number;
             byte[] introGraphicOverlay = readOverlay(romEntry.getInt("IntroGraphicOvlNumber"));
             int offset = find(introGraphicOverlay, Gen5Constants.introGraphicPrefix);
             if (offset > 0) {

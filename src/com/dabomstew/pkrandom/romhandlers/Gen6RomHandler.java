@@ -3389,13 +3389,18 @@ public class Gen6RomHandler extends Abstract3DSRomHandler {
     }
 
     @Override
+    public boolean supportsIntroPokemonSelection() {
+        return romEntry.romType == Gen6Constants.Type_XY;
+    }
+
+    @Override
     public void randomizeIntroPokemon() {
 
         if (romEntry.romType == Gen6Constants.Type_XY) {
 
             // Pick a random Pokemon, including formes
-
-            Pokemon introPokemon = randomPokemonInclFormes();
+            Pokemon forced = getForcedIntroPokemon();
+            Pokemon introPokemon = (forced != null && !forced.actuallyCosmetic) ? forced : randomPokemonInclFormes();
             while (introPokemon.actuallyCosmetic) {
                 introPokemon = randomPokemonInclFormes();
             }

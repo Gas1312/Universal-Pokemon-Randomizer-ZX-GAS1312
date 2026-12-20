@@ -3079,6 +3079,11 @@ public class Gen7RomHandler extends Abstract3DSRomHandler {
     }
 
     @Override
+    public boolean supportsIntroPokemonSelection() {
+        return false;
+    }
+
+    @Override
     public void randomizeIntroPokemon() {
         // For now, do nothing.
     }

@@ -126,6 +126,12 @@ public interface RomHandler {
 
     void randomizeBasicTwoEvosStarters(Settings settings);
 
+    void randomizeBaseSameTypeStarters(Settings settings);
+
+    void randomizeTriangleStarters(Settings settings);
+
+    void randomizeNoEvoStarters(Settings settings);
+
     List<Pokemon> getPickedStarters();
 
     boolean supportsStarterHeldItems();
@@ -318,6 +324,8 @@ public interface RomHandler {
     void setEggMoves(Map<Integer, List<Integer>> eggMoves);
 
     void randomizeMovesLearnt(Settings settings);
+
+    void applyEarlyGameMoveSafety(Settings settings);
 
     void randomizeEggMoves(Settings settings);
 
@@ -626,6 +634,10 @@ public interface RomHandler {
     int internalStringLength(String string);
 
     void randomizeIntroPokemon();
+
+    void randomizeIntroPokemon(Settings settings);
+
+    boolean supportsIntroPokemonSelection();
 
     BufferedImage getMascotImage();
 

@@ -4,6 +4,7 @@ package com.dabomstew.pkrandom.romhandlers;
 /*--  Gen3RomHandler.java - randomizer handler for R/S/E/FR/LG.             --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -3640,10 +3641,13 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
 
     @Override
     public void randomizeIntroPokemon() {
+        Pokemon forced = getForcedIntroPokemon();
         // FRLG
         if (romEntry.romType == Gen3Constants.RomType_FRLG) {
             // intro sprites : first 255 only due to size
-            Pokemon introPk = randomPokemonLimited(255, false);
+            Pokemon introPk = (forced != null && pokedexToInternal[forced.number] <= 255)
+                    ? forced
+                    : randomPokemonLimited(255, false);
             if (introPk == null) {
                 return;
             }
@@ -3659,7 +3663,9 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
             writePointer(spriteBase + 4, palettes + introPokemon * 8);
         } else if (romEntry.romType == Gen3Constants.RomType_Ruby || romEntry.romType == Gen3Constants.RomType_Sapp) {
             // intro sprites : any pokemon in the range 0-510 except bulbasaur
-            int introPokemon = pokedexToInternal[randomPokemon().number];
+            int introPokemon = (forced != null && pokedexToInternal[forced.number] != 1 && pokedexToInternal[forced.number] <= 510)
+                    ? pokedexToInternal[forced.number]
+                    : pokedexToInternal[randomPokemon().number];
             while (introPokemon == 1 || introPokemon > 510) {
                 introPokemon = pokedexToInternal[randomPokemon().number];
             }
@@ -3696,7 +3702,11 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
             writePointer(romEntry.getValue("IntroPaletteOffset"), palettes + introPokemon * 8);
         } else {
             // Emerald, intro sprite: any Pokemon.
-            int introPokemon = pokedexToInternal[randomPokemon().number];
+            Pokemon introPk = (forced != null && forced.formeNumber == 0 && forced.number > 0
+                    && forced.number < pokedexToInternal.length && pokedexToInternal[forced.number] > 0)
+                    ? forced
+                    : randomPokemon();
+            int introPokemon = pokedexToInternal[introPk.number];
             writeWord(romEntry.getValue("IntroSpriteOffset"), introPokemon);
             writeWord(romEntry.getValue("IntroCryOffset"), introPokemon);
         }

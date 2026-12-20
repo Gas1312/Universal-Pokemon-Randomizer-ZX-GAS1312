@@ -42,3 +42,13 @@ util/log
 out/
 .idea/
 *.iml
+*.3ds
+*.cia
+*.cxi
+*.7z
+*.jar
+*.apk
+*.exe
+build_out/
+jdk8/
+releases/

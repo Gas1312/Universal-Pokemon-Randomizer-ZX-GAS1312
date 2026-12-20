@@ -5,6 +5,7 @@ package com.dabomstew.pkrandom;
 /*--                    Output varies by seed.                              --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -25,6 +26,9 @@ package com.dabomstew.pkrandom;
 /*--  along with this program. If not, see <http://www.gnu.org/licenses/>.  --*/
 /*----------------------------------------------------------------------------*/
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.util.*;
@@ -71,7 +75,8 @@ public class Randomizer {
 
         int checkValue = 0;
 
-        log.println("Randomizer Version: " + Version.VERSION_STRING);
+        log.println("Randomizer Version: UPR ZX-GAS1312 v" + Version.VERSION_STRING);
+        log.println("Credits: Enhanced by GAS1312 | Based on UPR ZX (Ajarmar) & UPR (Dabomstew)");
         log.println("Random Seed: " + seed);
         log.println("Settings String: " + Version.VERSION + settings.toString());
         log.println();
@@ -271,6 +276,18 @@ public class Randomizer {
                 romHandler.randomizeBasicTwoEvosStarters(settings);
                 startersChanged = true;
                 break;
+            case RANDOM_SAME_TYPE_BASE:
+                romHandler.randomizeBaseSameTypeStarters(settings);
+                startersChanged = true;
+                break;
+            case RANDOM_TRIANGLE:
+                romHandler.randomizeTriangleStarters(settings);
+                startersChanged = true;
+                break;
+            case RANDOM_NO_EVOLUTIONS:
+                romHandler.randomizeNoEvoStarters(settings);
+                startersChanged = true;
+                break;
             default:
                 break;
         }
@@ -304,6 +321,11 @@ public class Randomizer {
 
         if (settings.isReorderDamagingMoves()) {
             romHandler.orderDamagingMovesByDamage();
+            movesetsChanged = true;
+        }
+
+        if (settings.isEarlyGameMoveSafety() && settings.getMovesetsMod() != Settings.MovesetsMod.METRONOME_ONLY) {
+            romHandler.applyEarlyGameMoveSafety(settings);
             movesetsChanged = true;
         }
 
@@ -668,7 +690,12 @@ public class Randomizer {
         // romHandler.renderPlacementHistory();
 
         // Intro Pokemon...
-        romHandler.randomizeIntroPokemon();
+        romHandler.randomizeIntroPokemon(settings);
+
+        // Spoiler-free Level Caps export
+        if (settings.isExportLevelCaps()) {
+            writeLevelCapsFile(filename, trainers);
+        }
 
         // Record check value?
         romHandler.writeCheckValueToROM(checkValue);
@@ -1068,6 +1095,15 @@ public class Randomizer {
             case RANDOM_WITH_TWO_EVOLUTIONS:
                 log.println("--Random 2-Evolution Starters--");
                 break;
+            case RANDOM_SAME_TYPE_BASE:
+                log.println("--Random Same-Type Base Starters--");
+                break;
+            case RANDOM_TRIANGLE:
+                log.println("--Random Type-Triangle Starters--");
+                break;
+            case RANDOM_NO_EVOLUTIONS:
+                log.println("--Random No-Evolution Starters--");
+                break;
             default:
                 break;
         }
@@ -1332,6 +1368,69 @@ public class Randomizer {
     }
 
     
+    private void writeLevelCapsFile(String outputFilename, List<Trainer> trainers) {
+        if (outputFilename == null || outputFilename.trim().isEmpty()) {
+            return;
+        }
+        String basePath = outputFilename;
+        if (!saveAsDirectory) {
+            int dot = basePath.lastIndexOf('.');
+            int sep = Math.max(basePath.lastIndexOf('/'), basePath.lastIndexOf('\\'));
+            if (dot > sep) {
+                basePath = basePath.substring(0, dot);
+            }
+        }
+        File capsFile = new File(basePath + "_level_caps.txt");
+        try (PrintStream ps = new PrintStream(new FileOutputStream(capsFile), true, "UTF-8")) {
+            ps.println("=== LEVEL CAPS SPOILER-FREE (" + romHandler.getROMName() + ") ===");
+            ps.println("(Nessuna specie, mossa o strumento rivelato - solo livelli massimi effettivi)");
+            ps.println();
+
+            if (romHandler.generationOfPokemon() == 7) {
+                List<TotemPokemon> totems = romHandler.getTotemPokemon();
+                if (totems != null && !totems.isEmpty()) {
+                    List<Integer> totemLevels = new ArrayList<>();
+                    for (TotemPokemon tp : totems) {
+                        totemLevels.add(tp.level);
+                    }
+                    Collections.sort(totemLevels);
+                    ps.println("-- Pokemon Dominanti (ordine di livello) --");
+                    for (int i = 0; i < totemLevels.size(); i++) {
+                        ps.println("Dominante #" + (i + 1) + ": Lv. " + totemLevels.get(i));
+                    }
+                    ps.println();
+                }
+            }
+
+            List<Map.Entry<String, Integer>> bossCaps = new ArrayList<>();
+            for (Trainer t : trainers) {
+                if (t.isBoss() && t.pokemon != null && !t.pokemon.isEmpty()) {
+                    int maxLv = 0;
+                    for (TrainerPokemon tp : t.pokemon) {
+                        if (tp.level > maxLv) {
+                            maxLv = tp.level;
+                        }
+                    }
+                    String label = (t.fullDisplayName != null && !t.fullDisplayName.isEmpty())
+                            ? t.fullDisplayName
+                            : (t.name != null && !t.name.isEmpty() ? t.name : ("Boss #" + t.index));
+                    if (t.tag != null && !t.tag.isEmpty()) {
+                        label = label + " [" + t.tag + "]";
+                    }
+                    bossCaps.add(new AbstractMap.SimpleEntry<>(label, maxLv));
+                }
+            }
+            bossCaps.sort(Comparator.comparingInt(Map.Entry::getValue));
+            ps.println("-- Allenatori Boss (Capipalestra / Kahuna / Superquattro / Campioni) --");
+            for (Map.Entry<String, Integer> entry : bossCaps) {
+                ps.println(entry.getKey() + ": Lv. " + entry.getValue());
+            }
+        } catch (IOException e) {
+            // Do not fail randomization if auxiliary level caps file cannot be written
+            e.printStackTrace();
+        }
+    }
+
     private static int addToCV(int checkValue, int... values) {
         for (int value : values) {
             checkValue = Integer.rotateLeft(checkValue, 3);

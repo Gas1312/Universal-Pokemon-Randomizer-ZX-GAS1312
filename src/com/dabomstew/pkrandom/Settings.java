@@ -6,6 +6,7 @@ package com.dabomstew.pkrandom;
 /*--                  target game.                                          --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -100,7 +101,8 @@ public class Settings {
     private boolean ensureTwoAbilities;
 
     public enum StartersMod {
-        UNCHANGED, CUSTOM, COMPLETELY_RANDOM, RANDOM_WITH_TWO_EVOLUTIONS
+        UNCHANGED, CUSTOM, COMPLETELY_RANDOM, RANDOM_WITH_TWO_EVOLUTIONS,
+        RANDOM_SAME_TYPE_BASE, RANDOM_TRIANGLE, RANDOM_NO_EVOLUTIONS
     }
 
     private StartersMod startersMod = StartersMod.UNCHANGED;
@@ -109,6 +111,10 @@ public class Settings {
     // index in the rom's list of pokemon
     // offset from the dropdown index from RandomizerGUI by 1
     private int[] customStarters = new int[3];
+    private int starterSameTypeOrdinal = 0; // 0 = unset, else Type.ordinal() + 1
+    private int[] starterFilterType = new int[3]; // 0 = any, else Type.ordinal() + 1
+    private int[] starterFilterGen = new int[3]; // 0 = any, 1..7 = specific gen
+    private int[] starterFilterEvo = new int[3]; // 0 = any, 1 = no evos, 2 = base 1 evo, 3 = base 2 evos, 4 = base >=1 evo
     private boolean randomizeStartersHeldItems;
     private boolean limitMainGameLegendaries;
     private boolean limit600;
@@ -191,6 +197,13 @@ public class Settings {
     private boolean shinyChance;
     private boolean betterTrainerMovesets;
 
+    public enum TrainerEvolutionStageMod {
+        UNCHANGED, KEEP_BASE_AND_SINGLE, MATCH_ALL_STAGES
+    }
+
+    private TrainerEvolutionStageMod trainerEvolutionStageMod = TrainerEvolutionStageMod.UNCHANGED;
+    private boolean trainersKeepLegendariesSeparate;
+
     public enum WildPokemonMod {
         UNCHANGED, RANDOM, AREA_MAPPING, GLOBAL_MAPPING
     }
@@ -199,8 +212,18 @@ public class Settings {
         NONE, SIMILAR_STRENGTH, CATCH_EM_ALL, TYPE_THEME_AREAS
     }
 
+    public enum WildEvolutionStageMod {
+        UNCHANGED, FIRST_STAGE_ONLY, MATCH_ORIGINAL_STAGE
+    }
+
+    public enum IntroPokemonMod {
+        UNCHANGED, RANDOM, FIRST_STARTER, CUSTOM
+    }
+
     private WildPokemonMod wildPokemonMod = WildPokemonMod.UNCHANGED;
     private WildPokemonRestrictionMod wildPokemonRestrictionMod = WildPokemonRestrictionMod.NONE;
+    private WildEvolutionStageMod wildEvolutionStageMod = WildEvolutionStageMod.UNCHANGED;
+    private boolean wildKeepLegendariesSeparate;
     private boolean useTimeBasedEncounters;
     private boolean blockWildLegendaries = true;
     private boolean useMinimumCatchRate;
@@ -211,6 +234,10 @@ public class Settings {
     private boolean wildLevelsModified;
     private int wildLevelModifier = 0;
     private boolean allowWildAltFormes;
+    private boolean earlyGameMoveSafety;
+    private IntroPokemonMod introPokemonMod = IntroPokemonMod.RANDOM;
+    private int customIntroPokemon = 0;
+    private boolean exportLevelCaps;
 
     public enum StaticPokemonMod {
         UNCHANGED, RANDOM_MATCHING, COMPLETELY_RANDOM, SIMILAR_STRENGTH
@@ -243,6 +270,8 @@ public class Settings {
     private boolean totemLevelsModified;
     private int totemLevelModifier = 0;
     private boolean allowTotemAltFormes;
+    private TrainerEvolutionStageMod totemEvolutionStageMod = TrainerEvolutionStageMod.UNCHANGED;
+    private boolean totemsKeepLegendariesSeparate;
 
     public enum TMsMod {
         UNCHANGED, RANDOM
@@ -309,6 +338,7 @@ public class Settings {
     private boolean balanceShopPrices;
     private boolean guaranteeEvolutionItems;
     private boolean guaranteeXItems;
+    private boolean guaranteeTMItems;
 
     public enum PickupItemsMod {
         UNCHANGED, RANDOM
@@ -384,7 +414,8 @@ public class Settings {
                 abilitiesFollowMegaEvolutions));
 
         // 4: starter pokemon stuff
-        out.write(makeByteSelected(startersMod == StartersMod.CUSTOM, startersMod == StartersMod.COMPLETELY_RANDOM,
+        out.write(makeByteSelected(startersMod == StartersMod.CUSTOM,
+                startersMod == StartersMod.COMPLETELY_RANDOM || startersMod.ordinal() >= 4,
                 startersMod == StartersMod.UNCHANGED, startersMod == StartersMod.RANDOM_WITH_TWO_EVOLUTIONS,
                 randomizeStartersHeldItems, banBadRandomStarterHeldItems, allowStarterAltFormes));
 
@@ -560,7 +591,7 @@ public class Settings {
         out.write(updateMovesToGeneration);
 
         // 46 Selected EXP curve
-        out.write(selectedEXPCurve.toByte());
+        out.write((selectedEXPCurve != null ? selectedEXPCurve : ExpCurve.MEDIUM_FAST).toByte());
 
         // 47 Static level modifier
         out.write((staticLevelModified ? 0x80 : 0) | (staticLevelModifier+50));
@@ -583,12 +614,38 @@ public class Settings {
         out.write(eliteFourUniquePokemonNumber | ((minimumCatchRateLevel - 1) << 3));
 
         try {
-            byte[] romName = this.romName.getBytes("US-ASCII");
+            byte[] romName = (this.romName != null ? this.romName : "").getBytes("US-ASCII");
             out.write(romName.length);
             out.write(romName);
         } catch (IOException e) {
             out.write(0);
         }
+
+        // Extended custom options block ("ZX", version 2)
+        out.write('Z');
+        out.write('X');
+        out.write(2);
+        out.write((startersMod.ordinal() & 0x0F) | ((introPokemonMod.ordinal() & 0x0F) << 4));
+        out.write(starterSameTypeOrdinal & 0xFF);
+        for (int i = 0; i < 3; i++) {
+            out.write(starterFilterType[i] & 0xFF);
+        }
+        for (int i = 0; i < 3; i++) {
+            out.write(starterFilterGen[i] & 0xFF);
+        }
+        for (int i = 0; i < 3; i++) {
+            out.write(starterFilterEvo[i] & 0xFF);
+        }
+        out.write((wildEvolutionStageMod.ordinal() & 0x03)
+                | (wildKeepLegendariesSeparate ? 0x04 : 0)
+                | (earlyGameMoveSafety ? 0x08 : 0)
+                | (guaranteeTMItems ? 0x10 : 0)
+                | (exportLevelCaps ? 0x20 : 0));
+        write2ByteInt(out, customIntroPokemon);
+        out.write((trainerEvolutionStageMod.ordinal() & 0x03)
+                | ((totemEvolutionStageMod.ordinal() & 0x03) << 2)
+                | (trainersKeepLegendariesSeparate ? 0x10 : 0)
+                | (totemsKeepLegendariesSeparate ? 0x20 : 0));
 
         byte[] current = out.toByteArray();
         CRC32 checksum = new CRC32();
@@ -875,6 +932,55 @@ public class Settings {
         String romName = new String(data, LENGTH_OF_SETTINGS_DATA + 1, romNameLength, "US-ASCII");
         settings.setRomName(romName);
 
+        int extOffset = LENGTH_OF_SETTINGS_DATA + 1 + romNameLength;
+        if (extOffset + 17 <= data.length - 8 && data[extOffset] == 'Z' && data[extOffset + 1] == 'X' && (data[extOffset + 2] & 0xFF) >= 1) {
+            int p = extOffset + 3;
+            int mods = data[p++] & 0xFF;
+            int smOrd = mods & 0x0F;
+            if (smOrd < StartersMod.values().length) {
+                settings.setStartersMod(StartersMod.values()[smOrd]);
+            }
+            int ipOrd = (mods >> 4) & 0x0F;
+            if (ipOrd < IntroPokemonMod.values().length) {
+                settings.setIntroPokemonMod(IntroPokemonMod.values()[ipOrd]);
+            }
+            settings.setStarterSameTypeOrdinal(data[p++] & 0xFF);
+            int[] fType = new int[3];
+            for (int i = 0; i < 3; i++) fType[i] = data[p++] & 0xFF;
+            settings.setStarterFilterType(fType);
+            int[] fGen = new int[3];
+            for (int i = 0; i < 3; i++) fGen[i] = data[p++] & 0xFF;
+            settings.setStarterFilterGen(fGen);
+            int[] fEvo = new int[3];
+            for (int i = 0; i < 3; i++) fEvo[i] = data[p++] & 0xFF;
+            settings.setStarterFilterEvo(fEvo);
+            int flags = data[p++] & 0xFF;
+            int evoStageOrd = flags & 0x03;
+            if (evoStageOrd < WildEvolutionStageMod.values().length) {
+                settings.setWildEvolutionStageMod(WildEvolutionStageMod.values()[evoStageOrd]);
+            }
+            settings.setWildKeepLegendariesSeparate((flags & 0x04) != 0);
+            settings.setEarlyGameMoveSafety((flags & 0x08) != 0);
+            settings.setGuaranteeTMItems((flags & 0x10) != 0);
+            settings.setExportLevelCaps((flags & 0x20) != 0);
+            settings.setCustomIntroPokemon(FileFunctions.read2ByteInt(data, p));
+            p += 2;
+            int extVer = data[extOffset + 2] & 0xFF;
+            if (extVer >= 2 && p < data.length - 8) {
+                int foeFlags = data[p++] & 0xFF;
+                int trStageOrd = foeFlags & 0x03;
+                if (trStageOrd < TrainerEvolutionStageMod.values().length) {
+                    settings.setTrainerEvolutionStageMod(TrainerEvolutionStageMod.values()[trStageOrd]);
+                }
+                int totStageOrd = (foeFlags >> 2) & 0x03;
+                if (totStageOrd < TrainerEvolutionStageMod.values().length) {
+                    settings.setTotemEvolutionStageMod(TrainerEvolutionStageMod.values()[totStageOrd]);
+                }
+                settings.setTrainersKeepLegendariesSeparate((foeFlags & 0x10) != 0);
+                settings.setTotemsKeepLegendariesSeparate((foeFlags & 0x20) != 0);
+            }
+        }
+
         return settings;
     }
 
@@ -1007,6 +1113,21 @@ public class Settings {
 
         if (!rh.hasShopRandomization()) {
             this.setShopItemsMod(ShopItemsMod.UNCHANGED);
+            this.setGuaranteeTMItems(false);
+        }
+
+        int maxGen = rh.generationOfPokemon();
+        for (int i = 0; i < 3; i++) {
+            if (starterFilterGen[i] > maxGen) {
+                starterFilterGen[i] = 0;
+            }
+        }
+        if (customIntroPokemon < 0 || customIntroPokemon >= rh.getPokemon().size()) {
+            customIntroPokemon = 0;
+        }
+        if (maxGen != 7) {
+            this.setTotemEvolutionStageMod(TrainerEvolutionStageMod.UNCHANGED);
+            this.setTotemsKeepLegendariesSeparate(false);
         }
 
         // done
@@ -1317,8 +1438,136 @@ public class Settings {
         setStartersMod(getEnum(StartersMod.class, bools));
     }
 
-    private void setStartersMod(StartersMod startersMod) {
+    public void setStartersMod(StartersMod startersMod) {
         this.startersMod = startersMod;
+    }
+
+    public int getStarterSameTypeOrdinal() {
+        return starterSameTypeOrdinal;
+    }
+
+    public void setStarterSameTypeOrdinal(int starterSameTypeOrdinal) {
+        this.starterSameTypeOrdinal = starterSameTypeOrdinal;
+    }
+
+    public int[] getStarterFilterType() {
+        return starterFilterType;
+    }
+
+    public void setStarterFilterType(int[] starterFilterType) {
+        this.starterFilterType = starterFilterType != null && starterFilterType.length == 3
+                ? starterFilterType
+                : new int[3];
+    }
+
+    public int[] getStarterFilterGen() {
+        return starterFilterGen;
+    }
+
+    public void setStarterFilterGen(int[] starterFilterGen) {
+        this.starterFilterGen = starterFilterGen != null && starterFilterGen.length == 3
+                ? starterFilterGen
+                : new int[3];
+    }
+
+    public int[] getStarterFilterEvo() {
+        return starterFilterEvo;
+    }
+
+    public void setStarterFilterEvo(int[] starterFilterEvo) {
+        this.starterFilterEvo = starterFilterEvo != null && starterFilterEvo.length == 3
+                ? starterFilterEvo
+                : new int[3];
+    }
+
+    public WildEvolutionStageMod getWildEvolutionStageMod() {
+        return wildEvolutionStageMod;
+    }
+
+    public void setWildEvolutionStageMod(WildEvolutionStageMod wildEvolutionStageMod) {
+        this.wildEvolutionStageMod = wildEvolutionStageMod != null ? wildEvolutionStageMod : WildEvolutionStageMod.UNCHANGED;
+    }
+
+    public boolean isWildKeepLegendariesSeparate() {
+        return wildKeepLegendariesSeparate;
+    }
+
+    public void setWildKeepLegendariesSeparate(boolean wildKeepLegendariesSeparate) {
+        this.wildKeepLegendariesSeparate = wildKeepLegendariesSeparate;
+    }
+
+    public boolean isEarlyGameMoveSafety() {
+        return earlyGameMoveSafety;
+    }
+
+    public void setEarlyGameMoveSafety(boolean earlyGameMoveSafety) {
+        this.earlyGameMoveSafety = earlyGameMoveSafety;
+    }
+
+    public boolean isGuaranteeTMItems() {
+        return guaranteeTMItems;
+    }
+
+    public void setGuaranteeTMItems(boolean guaranteeTMItems) {
+        this.guaranteeTMItems = guaranteeTMItems;
+    }
+
+    public IntroPokemonMod getIntroPokemonMod() {
+        return introPokemonMod;
+    }
+
+    public void setIntroPokemonMod(IntroPokemonMod introPokemonMod) {
+        this.introPokemonMod = introPokemonMod != null ? introPokemonMod : IntroPokemonMod.RANDOM;
+    }
+
+    public int getCustomIntroPokemon() {
+        return customIntroPokemon;
+    }
+
+    public void setCustomIntroPokemon(int customIntroPokemon) {
+        this.customIntroPokemon = customIntroPokemon;
+    }
+
+    public boolean isExportLevelCaps() {
+        return exportLevelCaps;
+    }
+
+    public void setExportLevelCaps(boolean exportLevelCaps) {
+        this.exportLevelCaps = exportLevelCaps;
+    }
+
+    public TrainerEvolutionStageMod getTrainerEvolutionStageMod() {
+        return trainerEvolutionStageMod;
+    }
+
+    public void setTrainerEvolutionStageMod(TrainerEvolutionStageMod trainerEvolutionStageMod) {
+        this.trainerEvolutionStageMod = trainerEvolutionStageMod != null
+                ? trainerEvolutionStageMod : TrainerEvolutionStageMod.UNCHANGED;
+    }
+
+    public boolean isTrainersKeepLegendariesSeparate() {
+        return trainersKeepLegendariesSeparate;
+    }
+
+    public void setTrainersKeepLegendariesSeparate(boolean trainersKeepLegendariesSeparate) {
+        this.trainersKeepLegendariesSeparate = trainersKeepLegendariesSeparate;
+    }
+
+    public TrainerEvolutionStageMod getTotemEvolutionStageMod() {
+        return totemEvolutionStageMod;
+    }
+
+    public void setTotemEvolutionStageMod(TrainerEvolutionStageMod totemEvolutionStageMod) {
+        this.totemEvolutionStageMod = totemEvolutionStageMod != null
+                ? totemEvolutionStageMod : TrainerEvolutionStageMod.UNCHANGED;
+    }
+
+    public boolean isTotemsKeepLegendariesSeparate() {
+        return totemsKeepLegendariesSeparate;
+    }
+
+    public void setTotemsKeepLegendariesSeparate(boolean totemsKeepLegendariesSeparate) {
+        this.totemsKeepLegendariesSeparate = totemsKeepLegendariesSeparate;
     }
 
     public int[] getCustomStarters() {

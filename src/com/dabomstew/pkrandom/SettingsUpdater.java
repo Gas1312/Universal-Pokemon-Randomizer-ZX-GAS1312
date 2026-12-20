@@ -7,6 +7,7 @@ package com.dabomstew.pkrandom;
 /*--                         the current version.                           --*/
 /*--                                                                        --*/
 /*--  Part of "Universal Pokemon Randomizer ZX" by the UPR-ZX team          --*/
+/*--  Modified / Extended by GAS1312 (2026)                                 --*/
 /*--  Originally part of "Universal Pokemon Randomizer" by Dabomstew        --*/
 /*--  Pokemon and any associated names and the like are                     --*/
 /*--  trademark and (C) Nintendo 1996-2020.                                 --*/
@@ -48,7 +49,7 @@ public class SettingsUpdater {
      */
     public String update(int oldVersion, String configString) {
         byte[] data = Base64.getDecoder().decode(configString);
-        this.dataBlock = new byte[200];
+        this.dataBlock = new byte[Math.max(200, data.length + 32)];
         this.actualDataLength = data.length;
         System.arraycopy(data, 0, this.dataBlock, 0, this.actualDataLength);
 
