@@ -349,7 +349,7 @@ public class NewRandomizerGUI {
     private JComboBox<ComboOption> wpEvoStageComboBox;
     private JCheckBox shGuaranteeTMItemsCheckBox;
 
-    private static String configuredLanguage = "it";
+    private static String configuredLanguage = "en";
     private static String cachedLatestVersionString = null;
     private boolean isSwitchingLanguage = false;
     private JLabel genLangLabel;
@@ -2196,7 +2196,7 @@ public class NewRandomizerGUI {
             boolean prev = isSwitchingLanguage;
             isSwitchingLanguage = true;
             try {
-                genLangComboBox.setSelectedIndex("en".equalsIgnoreCase(configuredLanguage) ? 1 : 0);
+                genLangComboBox.setSelectedIndex("it".equalsIgnoreCase(configuredLanguage) ? 1 : 0);
             } finally {
                 isSwitchingLanguage = prev;
             }
@@ -4223,10 +4223,10 @@ public class NewRandomizerGUI {
         isSwitchingLanguage = true;
         try {
             genLangComboBox.setModel(new DefaultComboBoxModel<>(new String[] {
-                    bundle.getString("GUI.genLang.it"),
-                    bundle.getString("GUI.genLang.en")
+                    bundle.getString("GUI.genLang.en"),
+                    bundle.getString("GUI.genLang.it")
             }));
-            genLangComboBox.setSelectedIndex("en".equalsIgnoreCase(configuredLanguage) ? 1 : 0);
+            genLangComboBox.setSelectedIndex("it".equalsIgnoreCase(configuredLanguage) ? 1 : 0);
         } finally {
             isSwitchingLanguage = false;
         }
@@ -4246,7 +4246,7 @@ public class NewRandomizerGUI {
         if (isSwitchingLanguage) {
             return;
         }
-        String newLang = genLangComboBox.getSelectedIndex() == 1 ? "en" : "it";
+        String newLang = genLangComboBox.getSelectedIndex() == 1 ? "it" : "en";
         if (newLang.equalsIgnoreCase(configuredLanguage)) {
             return;
         }
@@ -4295,7 +4295,7 @@ public class NewRandomizerGUI {
     }
 
     private static void applyConfiguredLocaleFromDisk() {
-        String lang = "it";
+        String lang = "en";
         File fh = new File(SysConstants.ROOT_PATH + "config.ini");
         if (fh.exists() && fh.canRead()) {
             try (Scanner sc = new Scanner(fh, "UTF-8")) {
